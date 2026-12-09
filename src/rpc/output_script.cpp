@@ -13,6 +13,7 @@
 #include <rpc/util.h>
 #include <script/descriptor.h>
 #include <script/script.h>
+#include <script/sign.h>
 #include <script/signingprovider.h>
 #include <tinyformat.h>
 #include <univalue.h>
@@ -28,6 +29,14 @@
 #include <string>
 #include <tuple>
 #include <vector>
+
+/** Blazecoin: whether SegWit is active for the next block - the one question behind every "may this RPC hand out a
+ *  witness address" answer in this file (createmultisig, deriveaddresses). */
+static bool SegwitActiveForNextBlock(const JSONRPCRequest& request)
+{
+    ChainstateManager& chainman = EnsureAnyChainman(request.context);
+    return WITH_LOCK(::cs_main, return DeploymentActiveAfter(chainman.ActiveChain().Tip(), chainman, Consensus::DEPLOYMENT_SEGWIT));
+}
 
 static RPCHelpMan validateaddress()
 {
@@ -148,12 +157,8 @@ static RPCHelpMan createmultisig()
                 // Blazecoin: a witness multisig (bech32, or p2sh-segwit - which looks like any other P2SH address)
                 // can never be spent from while SegWit is not active; coins sent to it would be lost
                 // (bug-bounty report 2026-11-09).
-                if (IsWitnessOutputType(parsed.value())) {
-                    ChainstateManager& chainman = EnsureAnyChainman(request.context);
-                    const bool segwit_active{WITH_LOCK(::cs_main, return DeploymentActiveAfter(chainman.ActiveChain().Tip(), chainman, Consensus::DEPLOYMENT_SEGWIT))};
-                    if (!segwit_active) {
-                        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("createmultisig cannot create %s addresses on this chain: SegWit is not active, so coins sent to one could never be spent. Use \"legacy\".", request.params[2].get_str()));
-                    }
+                if (IsWitnessOutputType(parsed.value()) && !SegwitActiveForNextBlock(request)) {
+                    throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("createmultisig cannot create %s addresses on this chain: SegWit is not active, so coins sent to one could never be spent. Use \"legacy\".", request.params[2].get_str()));
                 }
                 output_type = parsed.value();
             }
@@ -240,7 +245,10 @@ static RPCHelpMan deriveaddresses()
          "    tr(<pubkey>,multi_a(<n>,<pubkey>,<pubkey>,...))   P2TR-multisig outputs for the given threshold and pubkeys\n"
          "\nIn the above, <pubkey> either refers to a fixed public key in hexadecimal notation, or to an xpub/xprv optionally followed by one\n"
          "or more path elements separated by \"/\", where \"h\" represents a hardened child key.\n"
-         "For more information on output descriptors, see the documentation in the doc/descriptors.md file.\n"},
+         "For more information on output descriptors, see the documentation in the doc/descriptors.md file.\n"
+         "\nBlazecoin: while SegWit is not active (always, on mainnet) no SegWit address is derived - a wpkh(), wsh() or tr()\n"
+         "descriptor, or one of those wrapped in sh(), is refused, and combo() gives its legacy address only. Coins paid to\n"
+         "such an address could never be spent.\n"},
         {
             {"descriptor", RPCArg::Type::STR, RPCArg::Optional::NO, "The descriptor."},
             {"range", RPCArg::Type::RANGE, RPCArg::Optional::OMITTED, "If a ranged descriptor is used, this specifies the end or the range (in [begin,end] notation) to derive."},
@@ -284,6 +292,12 @@ static RPCHelpMan deriveaddresses()
 
             UniValue addresses(UniValue::VARR);
 
+            // Blazecoin: an address handed out here is an address somebody will be paid on, and a witness one can
+            // never be spent from while SegWit is not active. Every other way of getting one refuses (getnewaddress,
+            // createmultisig) or warns (importdescriptors); this one answered in silence, and its result is a bare
+            // list with no room for a warning - so it refuses too (bug-bounty round 21, 2026-12-08).
+            const bool segwit_active{SegwitActiveForNextBlock(request)};
+
             for (int64_t i = range_begin; i <= range_end; ++i) {
                 FlatSigningProvider provider;
                 std::vector<CScript> scripts;
@@ -292,6 +306,12 @@ static RPCHelpMan deriveaddresses()
                 }
 
                 for (const CScript& script : scripts) {
+                    // A witness program, or a P2SH script that wraps one (the descriptor's own redeem script says so).
+                    if (!segwit_active && IsSegWitOutput(provider, script)) {
+                        // combo() gives the legacy forms as well: leave the witness ones out, as P2PK is below.
+                        if (scripts.size() > 1) continue;
+                        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "deriveaddresses will not derive SegWit (bech32, bech32m or p2sh-segwit) addresses on this chain: SegWit is not active, so coins sent to one could never be spent. Use a pkh() descriptor.");
+                    }
                     CTxDestination dest;
                     if (!ExtractDestination(script, dest)) {
                         // ExtractDestination no longer returns true for P2PK since it doesn't have a corresponding address

@@ -939,6 +939,13 @@ RPCHelpMan signrawtransactionwithwallet()
     LOCK(pwallet->cs_wallet);
     EnsureWalletIsUnlocked(*pwallet);
 
+    // Blazecoin: the wallet's signature is what lets its coins go, so it looks at where they are going - the same
+    // rule as every send (bug-bounty round 21, 2026-12-08: a transaction built by hand and paying a SegWit address
+    // was signed without a word; only the mempool stood between it and a block).
+    if (const auto refusal{OutputsRefusal(*pwallet, mtx.vout)}) {
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, refusal->original);
+    }
+
     // Fetch previous transactions (inputs):
     std::map<COutPoint, Coin> coins;
     for (const CTxIn& txin : mtx.vin) {
@@ -1310,6 +1317,11 @@ RPCHelpMan send()
     };
 }
 
+/** Blazecoin: weight kept back when sendall works out how much room one transaction has for inputs - the input
+ *  count may take 3 bytes where the empty transaction measured has 1 (8 units), and a transaction with a witness
+ *  input carries a 2-unit marker. The size check after the inputs are in is still the one that decides. */
+static constexpr int64_t SENDALL_INPUT_COUNT_RESERVE{10};
+
 RPCHelpMan sendall()
 {
     return RPCHelpMan{"sendall",
@@ -1356,7 +1368,8 @@ RPCHelpMan sendall()
                         {"locktime", RPCArg::Type::NUM, RPCArg::Default{0}, "Raw locktime. Non-0 value also locktime-activates inputs"},
                         {"lock_unspents", RPCArg::Type::BOOL, RPCArg::Default{false}, "Lock selected unspent outputs"},
                         {"psbt", RPCArg::Type::BOOL,  RPCArg::DefaultHint{"automatic"}, "Always return a PSBT, implies add_to_wallet=false."},
-                        {"send_max", RPCArg::Type::BOOL, RPCArg::Default{false}, "When true, only use UTXOs that can pay for their own fees to maximize the output amount. When 'false' (default), no UTXO is left behind. send_max is incompatible with providing specific inputs."},
+                        {"send_max", RPCArg::Type::BOOL, RPCArg::Default{false}, "When true, only use UTXOs that can pay for their own fees to maximize the output amount. When 'false' (default), no UTXO is left behind. send_max is incompatible with providing specific inputs.\n"
+                         "Blazecoin: when the wallet's coins are too many for one standard transaction (a post-quantum BQ input is large: 26 of them fill one), send_max sends the coins worth the most that fit and leaves the others in the wallet - call again to move them. Without send_max that case is an error."},
                         {"minconf", RPCArg::Type::NUM, RPCArg::Default{0}, "Require inputs with at least this many confirmations."},
                         {"maxconf", RPCArg::Type::NUM, RPCArg::Optional::OMITTED, "Require inputs with at most this many confirmations."},
                     },
@@ -1463,10 +1476,8 @@ RPCHelpMan sendall()
             // before its height, it returned a txid for a transaction the mempool then refused, and the whole balance
             // read as spent until the transaction was abandoned by hand. Same rule as every other send, before
             // anything is built.
-            for (const CTxOut& out : rawTx.vout) {
-                if (const auto refusal{OutputRefusal(*pwallet, out.scriptPubKey)}) {
-                    throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, refusal->original);
-                }
+            if (const auto refusal{OutputsRefusal(*pwallet, rawTx.vout)}) {
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, refusal->original);
             }
 
             CAmount total_input_value(0);
@@ -1493,11 +1504,24 @@ RPCHelpMan sendall()
             } else {
                 CoinFilterParams coins_params;
                 coins_params.min_amount = 0;
-                for (const COutput& output : AvailableCoins(*pwallet, &coin_control, fee_rate, coins_params).All()) {
+                std::vector<COutput> coins;
+                for (COutput& output : AvailableCoins(*pwallet, &coin_control, fee_rate, coins_params).All()) {
                     CHECK_NONFATAL(output.input_bytes > 0);
                     if (send_max && fee_rate.GetFee(output.input_bytes) > output.txout.nValue) {
                         continue;
                     }
+                    coins.push_back(std::move(output));
+                }
+                // Blazecoin: send_max already means "the largest amount, some coins may stay behind" - so when the
+                // coins are too many for one standard transaction it sends the most that fits, and a second call
+                // moves more. Without send_max nothing may be left behind, and too many coins is the error further
+                // down. (Bug-bounty round 21, 2026-12-08: a post-quantum input weighs 15,128 units, 27 of them are
+                // over the limit, and no form of sendall without hand-picked inputs could be completed.)
+                if (send_max) {
+                    const int64_t room_for_inputs{MAX_STANDARD_TX_WEIGHT - GetTransactionWeight(CTransaction(rawTx)) - SENDALL_INPUT_COUNT_RESERVE};
+                    coins = FitCoinsToWeight(std::move(coins), room_for_inputs);
+                }
+                for (const COutput& output : coins) {
                     CTxIn input(output.outpoint.hash, output.outpoint.n, CScript(), rbf ? MAX_BIP125_RBF_SEQUENCE : CTxIn::SEQUENCE_FINAL);
                     rawTx.vin.push_back(input);
                     total_input_value += output.txout.nValue;
@@ -1530,8 +1554,12 @@ RPCHelpMan sendall()
             }
 
             // If this transaction is too large, e.g. because the wallet has many UTXOs, it will be rejected by the node's mempool.
+            // Blazecoin: say how large, and what to do about it (bug-bounty round 21: the bare "Transaction too large."
+            // named neither the limit nor either way on).
             if (tx_size.weight > MAX_STANDARD_TX_WEIGHT) {
-                throw JSONRPCError(RPC_WALLET_ERROR, "Transaction too large.");
+                throw JSONRPCError(RPC_WALLET_ERROR, strprintf("Transaction too large: %u inputs make a transaction of %d weight units, and a standard transaction may have %d at most. %s",
+                    rawTx.vin.size(), tx_size.weight, MAX_STANDARD_TX_WEIGHT,
+                    options.exists("inputs") ? "Name fewer inputs." : "Set the send_max option to send the most that fits in one transaction (the other coins stay in the wallet; call again to move them), or name the coins to spend with the inputs option."));
             }
 
             CAmount output_amounts_claimed{0};
@@ -1643,6 +1671,15 @@ RPCHelpMan walletprocesspsbt()
     bool complete = true;
 
     if (sign) EnsureWalletIsUnlocked(*pwallet);
+
+    // Blazecoin: as signrawtransactionwithwallet - no signature on a payment the wallet would refuse to send
+    // (bug-bounty round 21, 2026-12-08). With sign=false the PSBT is only filled in, and nothing is authorised.
+    if (sign) {
+        LOCK(wallet.cs_wallet);
+        if (const auto refusal{OutputsRefusal(wallet, psbtx.tx->vout)}) {
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, refusal->original);
+        }
+    }
 
     const auto err{wallet.FillPSBT(psbtx, complete, nHashType, sign, bip32derivs, nullptr, finalize)};
     if (err) {

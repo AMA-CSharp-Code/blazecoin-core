@@ -25,6 +25,7 @@ Runs a descriptor wallet against a regtest node with DEPLOYMENT_PQSIG buried at 
 import base64
 from decimal import Decimal
 
+from test_framework.blazecoin_outside import OutsidePayer
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
@@ -132,10 +133,17 @@ class BlazecoinPQWalletTest(BitcoinTestFramework):
         assert_raises_rpc_error(-4, "change type pq", miner.send, {miner.getnewaddress("", "legacy"): 1}, None, "unset", None, {"change_type": "pq"})
 
         self.log.info("Pre-activation: a P2PQH coin the wallet owns is visible but not spendable")
+        # The wallet will not sign that payment either (bug-bounty round 21, 2026-12-08: signrawtransactionwithwallet
+        # and walletprocesspsbt signed what every send refuses), so the coin is paid by an outside key.
         utxo = miner.listunspent()[0]
-        raw = miner.createrawtransaction([{"txid": utxo["txid"], "vout": utxo["vout"]}],
-                                         {addr: 10, mine_addr: utxo["amount"] - Decimal("10.001")})
-        signed = miner.signrawtransactionwithwallet(raw)["hex"]
+        inputs, outputs = [{"txid": utxo["txid"], "vout": utxo["vout"]}], {addr: 10, mine_addr: utxo["amount"] - Decimal("10.001")}
+        assert_raises_rpc_error(-5, NOT_STANDARD, miner.signrawtransactionwithwallet, miner.createrawtransaction(inputs, outputs))
+        assert_raises_rpc_error(-5, NOT_STANDARD, miner.walletprocesspsbt, miner.createpsbt(inputs, outputs))
+        assert_equal(miner.walletprocesspsbt(miner.createpsbt(inputs, outputs), False)["complete"], False)   # filling in only
+        outside = OutsidePayer()
+        outside.received(node, miner.gettransaction(miner.sendtoaddress(outside.address, 11))["hex"])
+        self.generatetoaddress(node, 1, mine_addr)
+        signed = outside.pay(node, {addr: Decimal(10)}, mine_addr)
         assert_raises_rpc_error(-26, None, node.sendrawtransaction, signed)  # non-standard output before H_Q
         self.generateblock(node, mine_addr, [signed])  # valid in a block at any height
         unspent = pq.listunspent()

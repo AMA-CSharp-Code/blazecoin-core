@@ -47,7 +47,7 @@ constexpr size_t PQ_MLDSA44_SIG_SIZE = 2420;
 constexpr size_t PQ_MLDSA44_KEYBLOB_SIZE = 1 + PQ_MLDSA44_PUBKEY_SIZE;
 /** 0x20 + 32 + 0xba */
 constexpr size_t PQ_SCRIPTPUBKEY_SIZE = 2 + PQ_KEYHASH_SIZE;
-/** Stack element cap inside SigVersion::PQ (s3.4: room for ML-DSA-87); defined in script.h for CScript::HasValidOps. */
+/** Stack element cap inside SigVersion::PQ (s3.4: room for ML-DSA-87); defined in script.h beside MAX_SCRIPT_ELEMENT_SIZE. */
 constexpr unsigned int MAX_PQ_SCRIPT_ELEMENT_SIZE = ::PQ_MAX_SCRIPT_ELEMENT_SIZE;
 /** Legacy sigop weight of one OP_CHECKPQSIG (s4); defined in script.h for CScript::GetSigOpCount. */
 constexpr unsigned int PQ_SIGOP_COST = ::PQ_SIGOP_COST;
@@ -70,11 +70,15 @@ std::vector<unsigned char> PQKeyBlob(Span<const unsigned char> pubkey);
 bool IsPayToPQKeyHash(const CScript& script, uint256* pqkh = nullptr);
 
 /** The maxburnamount test for an OUTPUT script (sendrawtransaction, submitpackage): true when coins
- *  sent to it can never be spent. CScript::HasValidOps accepts OP_CHECKPQSIG and 5,000-byte elements
- *  because it also decodes P2PQH scriptSigs, but in an output those are spendable only as the exact
- *  P2PQH template: every other script runs in SigVersion::BASE, where a push above 520 bytes or
- *  opcode 0xba fails. So outside the template the classic limits apply here. */
+ *  sent to it can never be spent. An output is spendable as the exact P2PQH template, or as a script
+ *  that runs in SigVersion::BASE - where a push above 520 bytes or opcode 0xba fails, which is the
+ *  classic rule of CScript::HasValidOps. */
 bool IsBurnOutputScript(const CScript& script);
+
+/** The shape of a P2PQH scriptSig (s3.3): exactly two pushes, <sig> <keyblob>, each within the PQ
+ *  element cap, and nothing else. A shape test for the decode layer - whether the two elements are a
+ *  valid signature and key is consensus' business (SigVersion::PQ), not this function's. */
+bool IsPQSpendScriptSig(const CScript& script);
 
 /** 0x20 <pqkh> OP_CHECKPQSIG */
 CScript GetScriptForPQKeyHash(const uint256& pqkh);

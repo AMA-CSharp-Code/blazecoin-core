@@ -228,6 +228,12 @@ util::Result<CreatedTransactionResult> CreateTransaction(CWallet& wallet, const 
  *  a transaction the mempool refused, returned its txid, and left the coins marked spent until it was abandoned. */
 std::optional<bilingual_str> OutputRefusal(const CWallet& wallet, const CScript& script) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet);
 
+/** Blazecoin: OutputRefusal for the first of `outputs` the wallet will not pay - or nothing, when it may pay them all.
+ *  For the entry points that are handed a finished output list rather than recipients: sendall, and the two RPCs
+ *  that put the wallet's signature on a transaction somebody else built (signrawtransactionwithwallet,
+ *  walletprocesspsbt). Bug-bounty round 21, 2026-12-08: those two signed a payment to an address every send refuses. */
+std::optional<bilingual_str> OutputsRefusal(const CWallet& wallet, const std::vector<CTxOut>& outputs) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet);
+
 /** Blazecoin: why a coin paying `script` cannot be spent right now (the words that follow "this input ...") - or
  *  nothing. The same two cases as OutputRefusal, seen from the spending side. */
 std::optional<std::string> InputRefusal(const CWallet& wallet, const CScript& script) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet);

@@ -45,15 +45,22 @@ bool IsBurnOutputScript(const CScript& script)
 {
     if (script.IsUnspendable()) return true;
     if (IsPayToPQKeyHash(script)) return false;
+    return !script.HasValidOps();
+}
+
+bool IsPQSpendScriptSig(const CScript& script)
+{
     CScript::const_iterator it = script.begin();
+    int pushes{0};
     while (it < script.end()) {
         opcodetype opcode;
         std::vector<unsigned char> item;
-        if (!script.GetOp(it, opcode, item) || opcode > MAX_OPCODE || item.size() > MAX_SCRIPT_ELEMENT_SIZE) {
-            return true;
+        if (!script.GetOp(it, opcode, item) || opcode > OP_PUSHDATA4 || item.size() > MAX_PQ_SCRIPT_ELEMENT_SIZE) {
+            return false;
         }
+        if (++pushes > 2) return false;
     }
-    return false;
+    return pushes == 2;
 }
 
 CScript GetScriptForPQKeyHash(const uint256& pqkh)

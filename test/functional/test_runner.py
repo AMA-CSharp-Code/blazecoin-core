@@ -104,7 +104,9 @@ BASE_SCRIPTS = [
     'feature_blazecoin_no_witness.py --descriptors',
     'feature_blazecoin_phoenix413.py',
     'feature_blazecoin_pqsig.py',
+    'feature_blazecoin_pq_malleation.py',
     'wallet_blazecoin_pq.py --descriptors',
+    'wallet_blazecoin_sendall_weight.py --descriptors',
     # vv Tests less than 5m vv
     'feature_fee_estimation.py',
     'feature_taproot.py',

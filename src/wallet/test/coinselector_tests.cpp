@@ -1559,6 +1559,75 @@ BOOST_AUTO_TEST_CASE(SelectCoins_effective_value_test)
     BOOST_CHECK(!result);
 }
 
+// Blazecoin, bug-bounty round 21 (2026-12-08): sendall with send_max sends the most that fits in one transaction.
+static COutput SizedCoin(const CAmount value, const int input_bytes)
+{
+    CMutableTransaction tx;
+    tx.vout.resize(1);
+    tx.vout[0].nValue = value;
+    tx.nLockTime = nextLockTime++;        // so all transactions get different hashes
+    return COutput(COutPoint(tx.GetHash(), 0), tx.vout[0], /*depth=*/1, input_bytes, /*spendable=*/true, /*solvable=*/true, /*safe=*/true, /*time=*/0, /*from_me=*/false, /*fees=*/0);
+}
+
+static CAmount ValueOf(const std::vector<COutput>& coins)
+{
+    CAmount value{0};
+    for (const COutput& coin : coins) value += coin.txout.nValue;
+    return value;
+}
+
+BOOST_FIXTURE_TEST_CASE(fit_coins_to_weight, BasicTestingSetup)
+{
+    const int PQ_INPUT_BYTES{3782};      // one post-quantum input: 15,128 weight units
+    const int LEGACY_INPUT_BYTES{148};
+    const int64_t ROOM{MAX_STANDARD_TX_WEIGHT - 200};
+
+    // Everything fits: the coins come back as they were given, order and all.
+    std::vector<COutput> few;
+    for (int i = 0; i < 26; ++i) few.push_back(SizedCoin((30 - i) * COIN, PQ_INPUT_BYTES));
+    const std::vector<COutput> same{FitCoinsToWeight(few, ROOM)};
+    BOOST_REQUIRE_EQUAL(same.size(), few.size());
+    for (size_t i = 0; i < few.size(); ++i) BOOST_CHECK(same[i].outpoint == few[i].outpoint);
+
+    // 27 post-quantum coins: 26 fit, and the one left out is the smallest.
+    std::vector<COutput> pq_coins;
+    for (int i = 1; i <= 27; ++i) pq_coins.push_back(SizedCoin(i * COIN, PQ_INPUT_BYTES));
+    const std::vector<COutput> fitted{FitCoinsToWeight(pq_coins, ROOM)};
+    BOOST_CHECK_EQUAL(fitted.size(), 26U);
+    BOOST_CHECK_EQUAL(ValueOf(fitted), ValueOf(pq_coins) - 1 * COIN);
+
+    // Mixed sizes: what counts is value per weight unit. 100 small legacy coins of 1 BLZ outrank post-quantum
+    // coins of 10 BLZ (25 times the size for 10 times the value), so all 100 go in and the room that is left
+    // takes 22 of the 30 big ones.
+    std::vector<COutput> mixed;
+    for (int i = 0; i < 30; ++i) mixed.push_back(SizedCoin(10 * COIN, PQ_INPUT_BYTES));
+    for (int i = 0; i < 100; ++i) mixed.push_back(SizedCoin(1 * COIN, LEGACY_INPUT_BYTES));
+    const std::vector<COutput> best{FitCoinsToWeight(mixed, ROOM)};
+    int64_t weight{0};
+    for (const COutput& coin : best) weight += int64_t{coin.input_bytes} * WITNESS_SCALE_FACTOR;
+    BOOST_CHECK(weight <= ROOM);
+    BOOST_CHECK_EQUAL(std::count_if(best.begin(), best.end(), [&](const COutput& c) { return c.input_bytes == LEGACY_INPUT_BYTES; }), 100);
+    BOOST_CHECK_EQUAL(std::count_if(best.begin(), best.end(), [&](const COutput& c) { return c.input_bytes == PQ_INPUT_BYTES; }), 22);
+
+    // A coin too big for what is left is passed over, and a smaller one behind it still goes in.
+    std::vector<COutput> tight{SizedCoin(100 * COIN, 60), SizedCoin(90 * COIN, 60), SizedCoin(1 * COIN, 30)};
+    const std::vector<COutput> squeezed{FitCoinsToWeight(tight, /*max_weight=*/(60 + 30) * WITNESS_SCALE_FACTOR)};
+    BOOST_CHECK_EQUAL(squeezed.size(), 2U);
+    BOOST_CHECK_EQUAL(ValueOf(squeezed), 101 * COIN);
+
+    // No room at all: nothing, and no error - the caller reports the empty selection.
+    BOOST_CHECK(FitCoinsToWeight(pq_coins, 0).empty());
+    BOOST_CHECK(FitCoinsToWeight({}, ROOM).empty());
+
+    // The same coins in another order give the same selection.
+    std::vector<COutput> reversed{pq_coins.rbegin(), pq_coins.rend()};
+    for (COutput& coin : reversed) coin.txout.nValue = 5 * COIN;
+    std::vector<COutput> forward{reversed.rbegin(), reversed.rend()};
+    const auto a{FitCoinsToWeight(reversed, ROOM)}, b{FitCoinsToWeight(forward, ROOM)};
+    BOOST_REQUIRE_EQUAL(a.size(), b.size());
+    for (size_t i = 0; i < a.size(); ++i) BOOST_CHECK(a[i].outpoint == b[i].outpoint);
+}
+
 BOOST_FIXTURE_TEST_CASE(wallet_coinsresult_test, BasicTestingSetup)
 {
     // Test case to verify CoinsResult object sanity.

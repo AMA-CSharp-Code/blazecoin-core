@@ -33,10 +33,21 @@ More of the same report family (2026-11-09), each a way round the checks above:
 Audit 2026-11-09: createmultisig was guarded and its wallet twin was not - addmultisigaddress (a legacy-wallet RPC)
 still made and stored a p2sh-segwit or bech32 multisig address, asked for by name or through a witness default
 address type. Checked here on a legacy wallet of its own, where the build has BDB.
+
+Two more ways round (bug-bounty round 21, 2026-12-08), both of which this very test used to get its witness
+addresses and its witness coins:
+  * deriveaddresses derived witness addresses from a descriptor without a word, where getnewaddress and
+    createmultisig refuse and importdescriptors warns. It refuses now (combo() gives its legacy address only);
+  * signrawtransactionwithwallet and walletprocesspsbt put the wallet's signature on a hand-built payment to a
+    witness address. They refuse now, with the words every send uses; filling in a PSBT without signing is untouched.
+So the witness addresses are worked out here in Python, and the coins on them are paid by an outside key.
 """
 
 from decimal import Decimal
 
+from test_framework.address import key_to_p2sh_p2wpkh, key_to_p2wpkh, output_key_to_p2tr
+from test_framework.blazecoin_outside import OutsidePayer
+from test_framework.script import taproot_construct
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 
@@ -69,17 +80,48 @@ class BlazecoinNoWitnessTest(BitcoinTestFramework):
         assert_equal(node.getblockcount(), before + 1)
 
     def own_witness_address(self, wallet, descriptor_prefix):
-        """An address of the wallet's own witness descriptor - obtained without the RPCs that now refuse to make one."""
+        """The first address of the wallet's own witness descriptor, worked out here: no RPC of the node makes one
+        any more (deriveaddresses was the last). The descriptor's key under pkh() gives a legacy address, a scratch
+        wallet holding that pkh() descriptor gives the public key, and the framework encodes the witness address."""
+        node = self.nodes[0]
         desc = next(d["desc"] for d in wallet.listdescriptors(True)["descriptors"] if d["desc"].startswith(descriptor_prefix) and not d["internal"])
-        return self.nodes[0].deriveaddresses(desc, [0, 0])[0]
+        assert_raises_rpc_error(-5, "SegWit is not active", node.deriveaddresses, desc, [0, 0])     # round 21: was an address
+        key_expression = desc[len(descriptor_prefix):desc.index("#")].rstrip(")")
+        pkh = f"pkh({key_expression})"
+        pkh = f"{pkh}#{node.getdescriptorinfo(pkh)['checksum']}"
+        scratch_name = f"keys-{len(node.listwalletdir()['wallets'])}"
+        node.createwallet(wallet_name=scratch_name, descriptors=True, blank=True)
+        scratch = node.get_wallet_rpc(scratch_name)
+        assert_equal(scratch.importdescriptors([{"desc": pkh, "timestamp": "now", "range": [0, 0]}])[0]["success"], True)
+        pubkey = bytes.fromhex(scratch.getaddressinfo(node.deriveaddresses(pkh, [0, 0])[0])["pubkey"])
+        node.unloadwallet(scratch_name)
+        if descriptor_prefix == "wpkh(":
+            addr = key_to_p2wpkh(pubkey)
+        elif descriptor_prefix == "sh(wpkh(":
+            addr = key_to_p2sh_p2wpkh(pubkey)
+        else:
+            assert_equal(descriptor_prefix, "tr(")
+            addr = output_key_to_p2tr(taproot_construct(pubkey[1:]).output_pubkey)
+        assert_equal(wallet.getaddressinfo(addr)["ismine"], True)       # the derivation above is the wallet's own
+        return addr
+
+    def refuses_to_sign_a_payment_to(self, wallet, addr, back_to):
+        """Round 21: the wallet's signature is what lets its coins go, so it looks at where they are going."""
+        coin = next(u for u in wallet.listunspent() if u["spendable"])
+        inputs, outputs = [{"txid": coin["txid"], "vout": coin["vout"]}], {addr: 1, back_to: coin["amount"] - 1}
+        assert_raises_rpc_error(-5, "SegWit is not active", wallet.signrawtransactionwithwallet, wallet.createrawtransaction(inputs, outputs))
+        psbt = wallet.createpsbt(inputs, outputs)
+        assert_raises_rpc_error(-5, "SegWit is not active", wallet.walletprocesspsbt, psbt)
+        filled = wallet.walletprocesspsbt(psbt, False)          # sign=false fills the PSBT in and authorises nothing
+        assert_equal(filled["complete"], False)
 
     def witness_coin(self, wallet, addr, back_to):
         """Puts 1 BLZ on a witness address by mining a hand-built block (consensus allows the OUTPUT; the mempool no
-        longer does), and returns the wallet's signed spend of it - which carries witness data."""
+        longer does), and returns the wallet's signed spend of it - which carries witness data. The payment comes
+        from outside: the wallet will not sign one."""
         node = self.nodes[0]
-        coin = wallet.listunspent()[0]
-        raw = wallet.createrawtransaction([{"txid": coin["txid"], "vout": coin["vout"]}], {addr: 1, back_to: coin["amount"] - 1})
-        funding = wallet.signrawtransactionwithwallet(raw)["hex"]
+        self.refuses_to_sign_a_payment_to(wallet, addr, back_to)
+        funding = self.outside.pay(node, {addr: Decimal(1)}, back_to)
         assert_equal(node.testmempoolaccept([funding])[0]["reject-reason"], "no-witness-outputs-yet")   # the mempool will not help
         self.generateblock(node, back_to, [funding])
         funding_txid = node.decoderawtransaction(funding)["txid"]
@@ -97,6 +139,13 @@ class BlazecoinNoWitnessTest(BitcoinTestFramework):
         legacy = w.getnewaddress("", "legacy")
         self.generatetoaddress(node, 110, legacy)
         assert_equal(node.getdeploymentinfo()["deployments"]["segwit"]["active"], False)
+        # Somebody else, with three coins: the payer of every coin this test puts on a witness address.
+        self.outside = OutsidePayer()
+        for _ in range(3):
+            w.sendtoaddress(self.outside.address, 5)
+        for txid in node.getrawmempool():
+            self.outside.received(node, node.getrawtransaction(txid))
+        self.mines_a_block(legacy)
 
         self.log.info("The wallet will not make a witness address, pay one, or send change to one")
         for address_type in ("bech32", "bech32m", "p2sh-segwit"):
@@ -105,8 +154,17 @@ class BlazecoinNoWitnessTest(BitcoinTestFramework):
         # A P2WPKH and a P2TR address for a key this wallet does not treat as its own (the legacy key's pubkey under
         # descriptors the wallet does not hold) - valid regtest bech32 / bech32m strings.
         pubkey = w.getaddressinfo(legacy)["pubkey"]
-        strangers = [node.deriveaddresses(node.getdescriptorinfo(d)["descriptor"])[0] for d in (f"wpkh({pubkey})", f"tr({pubkey})")]
+        strangers = [key_to_p2wpkh(bytes.fromhex(pubkey)), output_key_to_p2tr(taproot_construct(bytes.fromhex(pubkey)[1:]).output_pubkey)]
         assert strangers[0].startswith("bcrt1q") and strangers[1].startswith("bcrt1p"), strangers
+
+        self.log.info("deriveaddresses derives no witness address (round 21): refused, and combo() gives the legacy one only")
+        for d in (f"wpkh({pubkey})", f"tr({pubkey})", f"sh(wpkh({pubkey}))", f"wsh(pk({pubkey}))", f"sh(wsh(pk({pubkey})))", f"addr({strangers[0]})"):
+            assert_raises_rpc_error(-5, "SegWit is not active", node.deriveaddresses, node.getdescriptorinfo(d)["descriptor"])
+        assert_equal(node.deriveaddresses(node.getdescriptorinfo(f"combo({pubkey})")["descriptor"]), [legacy])
+        assert_equal(node.deriveaddresses(node.getdescriptorinfo(f"pkh({pubkey})")["descriptor"]), [legacy])
+        assert_equal(len(node.deriveaddresses(node.getdescriptorinfo(f"sh(pk({pubkey}))")["descriptor"])), 1)   # plain P2SH: fine
+        for stranger in strangers:
+            self.refuses_to_sign_a_payment_to(w, stranger, legacy)
         for stranger in strangers:
             assert_equal(node.validateaddress(stranger)["isvalid"], True)        # a valid shape - and still refused
             assert_raises_rpc_error(-6, "SegWit is not active", w.sendtoaddress, stranger, 1)
@@ -141,9 +199,8 @@ class BlazecoinNoWitnessTest(BitcoinTestFramework):
         assert_equal(node.getrawmempool(), [])
 
         self.log.info("...and a coin already sitting on one (paid by an older version, or by someone else) is known to be stuck")
-        coin = next(u for u in w.listunspent() if u["spendable"] and u["desc"].startswith("pkh("))
-        raw = w.createrawtransaction([{"txid": coin["txid"], "vout": coin["vout"]}], {wrapped: 1, legacy: coin["amount"] - 1})
-        funding = w.signrawtransactionwithwallet(raw)["hex"]
+        self.refuses_to_sign_a_payment_to(w, wrapped, legacy)   # round 21: the wallet knows its own, here too
+        funding = self.outside.pay(node, {wrapped: Decimal(1)}, legacy)
         funding_txid = node.sendrawtransaction(funding)          # an ordinary P2SH output: admitted and mined
         self.mines_a_block(legacy)
         vout = next(o["n"] for o in node.decoderawtransaction(funding)["vout"] if o["scriptPubKey"].get("address") == wrapped)

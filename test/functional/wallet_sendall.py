@@ -451,7 +451,7 @@ class SendallTest(BitcoinTestFramework):
 
         assert_raises_rpc_error(
                 -4,
-                "Transaction too large.",
+                "Transaction too large",   # Blazecoin: the message goes on to say how large and what to do
                 self.wallet.sendall,
                 recipients=[self.remainder_target])
 

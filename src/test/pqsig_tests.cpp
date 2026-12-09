@@ -524,15 +524,15 @@ BOOST_AUTO_TEST_CASE(pqsig_interpreter_edges)
 
     // The maxburnamount guard (bug-bounty round 17). Outside the exact template an output script runs in
     // SigVersion::BASE, where a push above 520 bytes or opcode 0xba fails: such an output is a burn.
-    // CScript::HasValidOps passes both (it also decodes P2PQH scriptSigs), so the guard has its own test.
+    // CScript::HasValidOps is that classic rule (it allowed both from 2.1.0 to 2.1.5 - round 21, below).
     {
         const CScript big_push = CScript() << std::vector<unsigned char>(521, 0x42) << OP_DROP << OP_TRUE;
         const CScript stray_pqsig = CScript() << OP_1 << OP_1 << OP_CHECKPQSIG;
         for (const CScript& burn : {big_push, stray_pqsig}) {
-            BOOST_CHECK(burn.HasValidOps());        // the decode heuristic accepts it...
+            BOOST_CHECK(!burn.HasValidOps());       // not a classic script...
             BOOST_CHECK(!burn.IsUnspendable());
             std::vector<std::vector<unsigned char>> s;
-            BOOST_CHECK(!EvalScript(s, burn, SCRIPT_VERIFY_NONE, nochecker, SigVersion::BASE, &err)); // ...but it can never be spent
+            BOOST_CHECK(!EvalScript(s, burn, SCRIPT_VERIFY_NONE, nochecker, SigVersion::BASE, &err)); // ...and it can never be spent
             BOOST_CHECK(pq::IsBurnOutputScript(burn));
         }
         // What the guard always caught stays caught.
@@ -567,6 +567,74 @@ BOOST_AUTO_TEST_CASE(pqsig_interpreter_edges)
     BOOST_CHECK(!mldsa44::KeyGenFromSeed(std::vector<unsigned char>(31, 0), pk2, sk2));
     BOOST_CHECK(!mldsa44::Sign(Span{k.sk}.first(100), msg, CtxSpan(pq::CTX_TX), sig));
     BOOST_CHECK(!mldsa44::Sign(k.sk, msg, std::vector<unsigned char>(256, 0), sig));
+}
+
+// Bug-bounty round 21 (2026-12-08). The 520 -> 5,000 element cap and opcode 0xba are for the two P2PQH templates
+// only (PQ_SIGNATURES.md s3.4). CScript::HasValidOps allowed them in any script, and DecodeTx - which uses it to
+// choose between the witness and the legacy reading of a hex that parses both ways - changed its answer.
+BOOST_AUTO_TEST_CASE(pqsig_decode_layer_keeps_the_classic_rule)
+{
+    // The classic rule is classic again...
+    BOOST_CHECK(!(CScript() << OP_CHECKPQSIG).HasValidOps());
+    BOOST_CHECK(!(CScript() << std::vector<unsigned char>(521, 0x42)).HasValidOps());
+    BOOST_CHECK((CScript() << std::vector<unsigned char>(520, 0x42)).HasValidOps());
+    // ...and the two templates are known by their shape. The output template:
+    const CScript p2pqh{pq::GetScriptForPQKeyHash(uint256::ONE)};
+    BOOST_CHECK(!p2pqh.HasValidOps());
+    BOOST_CHECK(pq::IsPayToPQKeyHash(p2pqh));
+    // The spend: exactly two pushes, each within the PQ cap, nothing else.
+    const std::vector<unsigned char> sig(pq::PQ_MLDSA44_SIG_SIZE + 1, 0x11), keyblob(pq::PQ_MLDSA44_KEYBLOB_SIZE, 0x22);
+    const CScript spend{CScript() << sig << keyblob};
+    BOOST_CHECK(!spend.HasValidOps());
+    BOOST_CHECK(pq::IsPQSpendScriptSig(spend));
+    BOOST_CHECK(!pq::IsPQSpendScriptSig(CScript()));
+    BOOST_CHECK(!pq::IsPQSpendScriptSig(CScript() << sig));
+    BOOST_CHECK(!pq::IsPQSpendScriptSig(CScript() << sig << keyblob << keyblob));
+    BOOST_CHECK(!pq::IsPQSpendScriptSig(CScript() << sig << keyblob << OP_DROP));
+    BOOST_CHECK(!pq::IsPQSpendScriptSig(CScript() << sig << OP_CHECKPQSIG));
+    BOOST_CHECK(!pq::IsPQSpendScriptSig(CScript() << sig << std::vector<unsigned char>(pq::MAX_PQ_SCRIPT_ELEMENT_SIZE + 1, 0x22)));
+    BOOST_CHECK(!pq::IsPQSpendScriptSig(CScript() << OP_CHECKPQSIG));
+
+    // A real P2PQH spend paying a P2PQH output still decodes, as the legacy transaction it is.
+    CMutableTransaction pq_tx;
+    pq_tx.vin.emplace_back(COutPoint(Txid::FromUint256(uint256::ONE), 0), spend);
+    pq_tx.vout.emplace_back(COIN, p2pqh);
+    CMutableTransaction decoded;
+    BOOST_REQUIRE(DecodeHexTx(decoded, EncodeHexTx(CTransaction(pq_tx)), /*try_no_witness=*/true, /*try_witness=*/true));
+    BOOST_CHECK(CTransaction(decoded) == CTransaction(pq_tx));
+
+    // A hex that parses both ways. Read with witness data it is one input whose scriptSig is the bare byte 0xba;
+    // read without, the 00 after the version is "no inputs" and the rest is one output. Byte 7 of the prevout hash
+    // is where the legacy reading finds the length of its output script, so it is set to make that reading end
+    // exactly at the lock time.
+    CMutableTransaction both;
+    both.version = 1;
+    both.vin.emplace_back(COutPoint(Txid::FromUint256(uint256::ZERO), 0), CScript() << OP_CHECKPQSIG, /*nSequenceIn=*/0);
+    both.vin[0].scriptWitness.stack = {std::vector<unsigned char>{0x51}};
+    both.vout.emplace_back(0, CScript());
+    DataStream sized;
+    sized << TX_WITH_WITNESS(both);
+    // legacy reading: version 4, input count 1, output count 1, value 8, script length 1, script, lock time 4
+    const size_t legacy_script_len{sized.size() - 19};
+    BOOST_REQUIRE(legacy_script_len < 0xfd);
+    uint256 hash;
+    hash.data()[7] = static_cast<unsigned char>(legacy_script_len);
+    both.vin[0].prevout.hash = Txid::FromUint256(hash);
+    DataStream stream;
+    stream << TX_WITH_WITNESS(both);
+    const std::string hex{HexStr(stream)};
+
+    CMutableTransaction as_witness, as_legacy, chosen;
+    BOOST_REQUIRE(DecodeHexTx(as_witness, hex, /*try_no_witness=*/false, /*try_witness=*/true));
+    BOOST_CHECK_EQUAL(as_witness.vin.size(), 1U);
+    BOOST_REQUIRE(DecodeHexTx(as_legacy, hex, /*try_no_witness=*/true, /*try_witness=*/false));
+    BOOST_CHECK_EQUAL(as_legacy.vin.size(), 0U);
+    BOOST_CHECK_EQUAL(as_legacy.vout.size(), 1U);
+    BOOST_CHECK(as_legacy.vout[0].scriptPubKey.HasValidOps());      // in this reading 0xba is the data of a one-byte push
+    // The witness reading holds an opcode no classic script may hold, the legacy reading does not: legacy it is,
+    // as upstream answers. 2.1.0 to 2.1.5 answered with the witness reading (one input).
+    BOOST_REQUIRE(DecodeHexTx(chosen, hex, /*try_no_witness=*/true, /*try_witness=*/true));     // what decoderawtransaction does
+    BOOST_CHECK_EQUAL(chosen.vin.size(), 0U);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

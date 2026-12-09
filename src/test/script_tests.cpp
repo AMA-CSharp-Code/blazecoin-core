@@ -1479,6 +1479,12 @@ BOOST_AUTO_TEST_CASE(script_HasValidOps)
     BOOST_CHECK(!script.HasValidOps());
     script = ScriptFromHex("88acc0"); // Script with undefined opcode
     BOOST_CHECK(!script.HasValidOps());
+    // Blazecoin: 0xba (OP_CHECKPQSIG) and elements above 520 bytes are for the P2PQH templates, not for any script
+    // (bug-bounty round 21, 2026-12-08: this function allowed both).
+    script = ScriptFromHex("5151ba");
+    BOOST_CHECK(!script.HasValidOps());
+    BOOST_CHECK(!(CScript() << std::vector<unsigned char>(MAX_SCRIPT_ELEMENT_SIZE + 1, 0)).HasValidOps());
+    BOOST_CHECK((CScript() << std::vector<unsigned char>(MAX_SCRIPT_ELEMENT_SIZE, 0)).HasValidOps());
 }
 
 static CMutableTransaction TxFromHex(const std::string& str)

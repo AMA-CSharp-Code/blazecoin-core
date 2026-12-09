@@ -129,10 +129,13 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TAPROOT].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
         consensus.vDeployments[Consensus::DEPLOYMENT_TAPROOT].min_activation_height = 0; // No activation delay
 
-        // ~50% of approximate cumulative chain work at block 3,500,000.
-        // Derived from BlazeIndexer: SUM(Difficulty) over heights 0..3,500,000 = 26,749,779.86;
-        // work_per_block ≈ 2^256/(max_target+1) ≈ 2^20 × difficulty for Blazecoin's powLimit.
         // Chains weaker than this floor are rejected during header sync.
+        // (This comment used to describe an older value, "~50% of the work at block 3,500,000",
+        // and gave work per block as 2^20 x difficulty. The factor is 2^32: getblockheader on
+        // block 3,500,000 reports chainwork 114,891,182,777,450,217, about 2^32 x 26,750,188, against
+        // the Indexer's SUM(Difficulty) of 26,749,779.86 over heights 0..3,500,000. Read with
+        // 2^20 the constant below looks about eight times too large; it is not. Checked
+        // 2026-11-30 after a bug-bounty report: getblockheader on the anchor returns exactly it.)
         // Exact chainwork of the assumeValid anchor below (getblockheader .chainwork,
         // harvested 2026-10-09 from the production Indexer node for 2.1.1; the 2.1.0
         // value was block 4,168,925's, harvested 2026-08-10) — any valid chain a peer
@@ -226,6 +229,8 @@ public:
                 // 20:18:58Z) — pins the second consensus change the same way. The first PQ
                 // coinbase followed at 4,250,880 (PQ_SIGNATURES.md s16).
                 {4250000, uint256{"cfde5c01a0106e71f841b85be72bc66fbd2a4b78aac8abee3d039315fa19568f"}},
+                // Block 4,500,000 (2026-12-09), added once it was more than 200 blocks deep.
+                {4500000, uint256{"c97b7960d9157ef68604ab8eb327009d20ef14d314323d287d5fc12c899535a6"}},
             }
         };
 

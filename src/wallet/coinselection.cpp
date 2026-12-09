@@ -13,6 +13,7 @@
 #include <util/check.h>
 #include <util/moneystr.h>
 
+#include <algorithm>
 #include <numeric>
 #include <optional>
 #include <queue>
@@ -990,6 +991,35 @@ CAmount SelectionResult::GetChange(const CAmount min_viable_change, const CAmoun
     }
 
     return change;
+}
+
+std::vector<COutput> FitCoinsToWeight(std::vector<COutput> coins, int64_t max_weight)
+{
+    const auto weight_of = [](const COutput& coin) { return int64_t{coin.input_bytes} * WITNESS_SCALE_FACTOR; };
+
+    int64_t total_weight{0};
+    for (const COutput& coin : coins) {
+        Assert(coin.input_bytes > 0);
+        total_weight += weight_of(coin);
+    }
+    if (total_weight <= max_weight) return coins;
+
+    // Value per weight unit, highest first; the outpoint breaks a tie, so the same wallet gives the same answer.
+    std::sort(coins.begin(), coins.end(), [](const COutput& a, const COutput& b) {
+        const double density_a{static_cast<double>(a.txout.nValue) / a.input_bytes};
+        const double density_b{static_cast<double>(b.txout.nValue) / b.input_bytes};
+        if (density_a != density_b) return density_a > density_b;
+        return a.outpoint < b.outpoint;
+    });
+
+    std::vector<COutput> fitted;
+    int64_t used_weight{0};
+    for (COutput& coin : coins) {
+        if (used_weight + weight_of(coin) > max_weight) continue; // too big for what is left; a smaller one may fit
+        used_weight += weight_of(coin);
+        fitted.push_back(std::move(coin));
+    }
+    return fitted;
 }
 
 } // namespace wallet

@@ -52,7 +52,9 @@ BLAZECOIN_TESTS = [
     "feature_blazecoin_no_witness.py --descriptors",
     "feature_blazecoin_phoenix413.py",
     "feature_blazecoin_pqsig.py",
+    "feature_blazecoin_pq_malleation.py",
     "wallet_blazecoin_pq.py",
+    "wallet_blazecoin_sendall_weight.py",
 ]
 
 

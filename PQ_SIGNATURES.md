@@ -161,6 +161,31 @@ one ML-DSA-44 input is **3,782 bytes**.
 Signature verification results are cached in the existing script cache (keyed by txid + flags),
 so a transaction verified at mempool acceptance is not re-verified at block connect.
 
+**Weak public keys are not screened, on purpose (noted 2026-11-30 after a bug-bounty report).**
+Step 6 is FIPS 204 verification and nothing more: it does not look at what the public key
+contains. Some public keys have no secret behind them, and anyone can produce a signature that
+verifies under one. The simplest is a key whose `t1` part is all zero: the check then reduces to
+`w1 = HighBits(A·z)`, which a signer can satisfy for any message by choosing `z` first. A family
+of very small `t1` values behaves the same way.
+
+This does not let anyone spend an output they were not given, because of step 3. An output
+commits to the hash of ONE key blob, and a spend must present exactly that blob. A forger cannot
+put a weak key in the place of an honest one without a second preimage of the 32-byte tagged
+hash. The only outputs a weak key can open are outputs that were created to that weak key, and
+the party who chose it has made an output anyone can spend. That is the same thing as paying to
+a classic address whose private key is published, which neither Bitcoin nor Blazecoin tries to
+prevent, and could not: for every weak key that a rule names, a normal key with its secret made
+public does the same job.
+
+So there is no consensus rule here and none is planned. A rule would be a soft fork that
+protects nobody, and a test strict enough to catch the small-`t1` family coefficient by
+coefficient rejects honestly generated keys as well. What does matter is where keys come from:
+this node and the wallets only ever derive ML-DSA-44 keys from a seed with FIPS 204 key
+generation (§6), and never accept a public key chosen by someone else to guard the user's own
+coins. The single public form of the descriptor, `pqkh(mldsa44pub:...)`, is watch-only; anyone
+importing a key that way to receive coins is trusting whoever supplied it, exactly as with an
+address.
+
 ### 3.5 The digest — `PQSigHash` (BIP-143 shape, tagged)
 
 ```
@@ -184,6 +209,36 @@ already fetches amounts), it is **O(n)** per transaction instead of the legacy O
 has no `SIGHASH_SINGLE` bug. `SIGHASH_ALL` only in v1: `NONE`/`SINGLE`/`ANYONECANPAY` add
 malleability surface for use cases this chain does not have; they can be added under the same
 `sighash_type` field later without changing the envelope.
+
+### 3.5.1 The txid of a P2PQH spend can be changed by a miner (found 2026-12-03, open)
+
+Reported through the bug bounty on 2026-12-03 and confirmed by our own test
+(`test/functional/feature_blazecoin_pq_malleation.py`).
+
+- **What.** The digest above does not cover the scriptSig (no signature can cover itself), and the
+  scriptSig is two pushes, `<sig> <keyblob>`. The wallet writes each with `OP_PUSHDATA2`. The same
+  bytes pushed with `OP_PUSHDATA4` are a 3,743-byte scriptSig instead of 3,739, carry the same
+  signature, and give the transaction a **different txid**. Nobody's key is needed.
+- **Who can do it.** A miner. Policy refuses the re-encoded form (it is over
+  `MAX_STANDARD_PQ_SCRIPTSIG_SIZE`, reject reason `scriptsig-size`, and `SCRIPT_VERIFY_MINIMALDATA` is
+  a standard flag), so no node relays it or puts it in a block template. Consensus accepts it:
+  minimal pushes are a policy rule here, as they are for every legacy script, and a block that carries
+  the re-encoded spend connects. The original transaction can then never confirm.
+- **What it cannot do.** It cannot change where the coins go, how much, or who signed: outputs,
+  amounts and the input set are all under the signature. ML-DSA is strongly unforgeable, so the
+  signature bytes themselves cannot be altered; the push encoding is the only freedom, four forms
+  in all (each of the two pushes in either encoding).
+- **What it can upset.** Anything that follows a payment by its txid before it confirms, and any
+  unconfirmed transaction that spends its change: the child refers to a txid that no longer exists.
+  The node wallet handles the conflict as it does for any double-spend. This is the same class as the
+  ECDSA high-S malleability this chain accepts by design (`BLAZECOIN_V2.md`), with a higher bar: that
+  one any peer can relay, this one only a miner can mine.
+- **Fix.** Require minimal pushes in `SigVersion::PQ` by consensus. It makes fewer transactions
+  valid, so it is a **soft fork**: old nodes accept every block new miners make. Decided 2026-12-03:
+  it travels with the next planned fork, the timelocks (`ATOMIC_SWAPS.md` §2a), not on its own. With the
+  rule in force a P2PQH spend has exactly one valid encoding and its txid is fixed once signed.
+- **Until then.** Wait for a confirmation before treating a post-quantum payment's txid as final,
+  and do not chain unconfirmed post-quantum spends where the txid matters.
 
 ### 3.6 Before activation
 
@@ -532,7 +587,14 @@ the rehearsal, and sole-miner status lets it sit close to the tip when that day 
   type string is `pqkh` everywhere (`decodescript` and `validateaddress` agree); the activation
   boundary is the Core convention (§7); `CScript::GetSigOpCount` charges 50 for every `0xba` byte
   regardless of context (no historical block carries one, so no delta on the real chain);
-  `CScript::HasValidOps` accepts `0xba` and 5,000-byte elements (a decode heuristic, not consensus);
+  ~~`CScript::HasValidOps` accepts `0xba` and 5,000-byte elements (a decode heuristic, not consensus)~~
+  **withdrawn 2026-12-08 (bug-bounty round 21):** `CScript::HasValidOps` is the classic rule again (520 bytes,
+  nothing above `MAX_OPCODE`), and the decode layer (`CheckTxScriptsSanity` in `core_read.cpp`) knows the two
+  P2PQH templates by their exact shape instead - `pq::IsPayToPQKeyHash` for an output script,
+  `pq::IsPQSpendScriptSig` (exactly two pushes within the 5,000-byte cap) for an input script. Allowing both in
+  ANY script went further than "only for inputs spending the new template" (§1): for a hex that parses both with
+  and without witness data, `decoderawtransaction` answered with the witness reading where upstream answers with
+  the legacy one. Decode only - no block, mempool or signature rule ever consulted `HasValidOps`;
   pre-activation a PQ spend is refused by policy as `scriptsig-size` before consensus sees it.
   **Fuzz targets DONE 2026-11-13:** `src/test/fuzz/pq_script.cpp` = `mldsa44` (keygen/sign/verify on fuzzed
   seed, message and context; determinism; any single changed byte of signature, message or context refused),

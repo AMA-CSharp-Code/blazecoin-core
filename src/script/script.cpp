@@ -302,9 +302,12 @@ bool CScript::HasValidOps() const
     while (it < end()) {
         opcodetype opcode;
         std::vector<unsigned char> item;
-        // Blazecoin: OP_CHECKPQSIG (0xba, one past MAX_OPCODE) and the 5,000-byte PQ elements are valid
-        // ops - this is a decode/RPC heuristic (DecodeTx, maxburnamount), not a consensus check.
-        if (!GetOp(it, opcode, item) || (opcode > MAX_OPCODE && opcode != OP_CHECKPQSIG) || item.size() > PQ_MAX_SCRIPT_ELEMENT_SIZE) {
+        // Blazecoin: the classic rule, as upstream - what a script run in SigVersion::BASE may hold. OP_CHECKPQSIG
+        // (0xba, one past MAX_OPCODE) and elements up to 5,000 bytes exist only in the two P2PQH templates, which
+        // are recognised by their exact shape (pq::IsPayToPQKeyHash, pq::IsPQSpendScriptSig) and not here. From
+        // 2.1.0 to 2.1.5 this function allowed both in ANY script, so a caller that meant "classic" had to write
+        // the rule out again (bug-bounty round 21, 2026-12-08).
+        if (!GetOp(it, opcode, item) || opcode > MAX_OPCODE || item.size() > MAX_SCRIPT_ELEMENT_SIZE) {
             return false;
         }
     }

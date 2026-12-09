@@ -103,6 +103,15 @@ std::optional<bilingual_str> OutputRefusal(const CWallet& wallet, const CScript&
     return std::nullopt;
 }
 
+std::optional<bilingual_str> OutputsRefusal(const CWallet& wallet, const std::vector<CTxOut>& outputs)
+{
+    AssertLockHeld(wallet.cs_wallet);
+    for (const CTxOut& out : outputs) {
+        if (auto refusal{OutputRefusal(wallet, out.scriptPubKey)}) return refusal;
+    }
+    return std::nullopt;
+}
+
 std::optional<std::string> InputRefusal(const CWallet& wallet, const CScript& script)
 {
     AssertLockHeld(wallet.cs_wallet);

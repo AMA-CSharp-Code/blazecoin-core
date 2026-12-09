@@ -463,6 +463,17 @@ util::Result<SelectionResult> SelectCoinsSRD(const std::vector<OutputGroup>& utx
 // Original coin selection algorithm as a fallback
 util::Result<SelectionResult> KnapsackSolver(std::vector<OutputGroup>& groups, const CAmount& nTargetValue,
                                              CAmount change_target, FastRandomContext& rng, int max_selection_weight);
+
+/** Blazecoin: the coins to spend when ALL of them are wanted but one transaction has room for `max_weight` weight
+ *  units of inputs. When they all fit they are returned as given, in the same order. When they do not, the coins
+ *  are taken in order of value per weight unit, highest first, each one that still fits - the most that one
+ *  transaction can move, to within the last coin - and the rest are left out. Every coin must have a known size
+ *  (input_bytes > 0). No wallet, no chain, no fee rate: a selection rule, like the solvers above.
+ *
+ *  For sendall with send_max (bug-bounty round 21, 2026-12-08): a post-quantum input weighs 15,128 units, so 27
+ *  of them are over the 400,000 a standard transaction may weigh, and sendall - which takes every coin and only
+ *  then measures - could never be completed by a wallet holding 27 or more. */
+std::vector<COutput> FitCoinsToWeight(std::vector<COutput> coins, int64_t max_weight);
 } // namespace wallet
 
 #endif // BITCOIN_WALLET_COINSELECTION_H

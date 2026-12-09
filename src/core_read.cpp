@@ -6,6 +6,7 @@
 
 #include <primitives/block.h>
 #include <primitives/transaction.h>
+#include <script/pq.h>
 #include <script/script.h>
 #include <script/sign.h>
 #include <serialize.h>
@@ -105,19 +106,23 @@ CScript ParseScript(const std::string& s)
 }
 
 // Check that all of the input and output scripts of a transaction contains valid opcodes
+// Blazecoin: "valid" is the classic rule (CScript::HasValidOps) or, for an input script, the shape of a P2PQH
+// spend and, for an output script, the P2PQH template. The 5,000-byte elements and opcode 0xba belong to those two
+// templates only (PQ_SIGNATURES.md s3.4); from 2.1.0 to 2.1.5 this check let them pass in any script, which changed
+// the reading DecodeTx picks for a hex that parses both ways (bug-bounty round 21, 2026-12-08).
 static bool CheckTxScriptsSanity(const CMutableTransaction& tx)
 {
     // Check input scripts for non-coinbase txs
     if (!CTransaction(tx).IsCoinBase()) {
         for (unsigned int i = 0; i < tx.vin.size(); i++) {
-            if (!tx.vin[i].scriptSig.HasValidOps() || tx.vin[i].scriptSig.size() > MAX_SCRIPT_SIZE) {
+            if (!(tx.vin[i].scriptSig.HasValidOps() || pq::IsPQSpendScriptSig(tx.vin[i].scriptSig)) || tx.vin[i].scriptSig.size() > MAX_SCRIPT_SIZE) {
                 return false;
             }
         }
     }
     // Check output scripts
     for (unsigned int i = 0; i < tx.vout.size(); i++) {
-        if (!tx.vout[i].scriptPubKey.HasValidOps() || tx.vout[i].scriptPubKey.size() > MAX_SCRIPT_SIZE) {
+        if (!(tx.vout[i].scriptPubKey.HasValidOps() || pq::IsPayToPQKeyHash(tx.vout[i].scriptPubKey)) || tx.vout[i].scriptPubKey.size() > MAX_SCRIPT_SIZE) {
             return false;
         }
     }
