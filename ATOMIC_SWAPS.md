@@ -155,9 +155,20 @@ own wallet last**.
 **A proof before any venue.** `blzatomicswap` is a command-line tool that does a full swap with the contract of §3.
 It is in the wallet repository under `Tools/BlzAtomicSwap/`, written fresh in C# and split as §6a describes. On
 private test networks (regtest) it does a full swap, has an early refund refused by the node, and makes the refund
-after the lock from its own records alone with no wallet: between two Blazecoin chains built with the fork rules,
-and between Blazecoin and Litecoin (Litecoin Core 0.21.5.8) in both directions. The built program has also been run
-as two separate processes, one per side, including with one side stopped outright at each stage and restarted.
+after the lock from its own records alone with no wallet. Proven that way, in both directions, as of 2026-12-09:
+
+| Blazecoin against | Node tested |
+|---|---|
+| Blazecoin (a second chain built with the fork rules) | a 2.2.0 build |
+| Bitcoin | Bitcoin Core 31.1 |
+| Litecoin | Litecoin Core 0.21.5.8 |
+| Dogecoin | Dogecoin Core 1.14.9 |
+| Pepecoin, Bellscoin, Dingocoin, Dogmcoin, Mydogecoin, Dogecoin2, Cyberyen, Flopcoin, Bit, TrumPOW | each coin's own released node |
+
+The last ten were run with no code written for them: the test starts the coin's node and asks it what kind of node
+it is. Other coins were tried and could not be tested, because their own test networks do not run (the tool's README
+lists them); that says nothing either way about their real chains. The built program has also been run as two
+separate processes, one per side, including with one side stopped outright at each stage and restarted.
 **It is a proof, not a product.** It asks each node whether timelocks are a block rule and refuses to start a swap
 where they are not, which today includes Blazecoin mainnet. A public-network run needs a Blazecoin network that has
 the timelock rules; none exists before `H_T`.
