@@ -123,6 +123,12 @@ def script_BIP34_coinbase_height(height):
     return CScript([CScriptNum(height)])
 
 
+# Blazecoin: blocks 2-99 mint 13 coins (consensus earlySubsidy / earlySubsidyHeight), not upstream's 50; a
+# hand-built block that claims 50 there is refused as bad-cb-amount. From 100 the subsidy is 413, so 50 is within it.
+BLAZECOIN_EARLY_SUBSIDY_HEIGHT = 100
+BLAZECOIN_EARLY_SUBSIDY = 13
+
+
 def create_coinbase(height, pubkey=None, *, script_pubkey=None, extra_output_script=None, fees=0, nValue=50):
     """Create a coinbase transaction.
 
@@ -138,6 +144,8 @@ def create_coinbase(height, pubkey=None, *, script_pubkey=None, extra_output_scr
     if nValue == 50:
         halvings = int(height / 150)  # regtest
         coinbaseoutput.nValue >>= halvings
+        if height < BLAZECOIN_EARLY_SUBSIDY_HEIGHT:
+            coinbaseoutput.nValue = min(coinbaseoutput.nValue, BLAZECOIN_EARLY_SUBSIDY * COIN)
         coinbaseoutput.nValue += fees
     if pubkey is not None:
         coinbaseoutput.scriptPubKey = key_to_p2pk_script(pubkey)

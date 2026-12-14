@@ -465,7 +465,11 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
     // Blazecoin PQ context (PQ_SIGNATURES.md s3.4): 5,000-byte elements instead of 520.
     const unsigned int max_element_size = (sigversion == SigVersion::PQ) ? pq::MAX_PQ_SCRIPT_ELEMENT_SIZE : MAX_SCRIPT_ELEMENT_SIZE;
     int nOpCount = 0;
-    bool fRequireMinimal = (flags & SCRIPT_VERIFY_MINIMALDATA) != 0;
+    // Blazecoin: in the PQ context SCRIPT_VERIFY_PQ_MINIMALPUSH requires minimal pushes by consensus
+    // (ATOMIC_SWAPS.md s2a). The PQ context has pushes and OP_CHECKPQSIG only, so the number-encoding
+    // uses of fRequireMinimal below are never reached there.
+    const bool fRequireMinimal = (flags & SCRIPT_VERIFY_MINIMALDATA) != 0 ||
+                                 (sigversion == SigVersion::PQ && (flags & SCRIPT_VERIFY_PQ_MINIMALPUSH) != 0);
     uint32_t opcode_pos = 0;
     execdata.m_codeseparator_pos = 0xFFFFFFFFUL;
     execdata.m_codeseparator_pos_init = true;

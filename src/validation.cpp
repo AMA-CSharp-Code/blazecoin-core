@@ -2470,6 +2470,12 @@ static unsigned int GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
         flags |= SCRIPT_VERIFY_PQSIG;
     }
 
+    // Blazecoin: minimal pushes in the PQ context from H_T (ATOMIC_SWAPS.md s2a) - a soft fork by flag
+    // height. The mempool needs no switch: SCRIPT_VERIFY_MINIMALDATA is a standard flag already.
+    if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_PQMINIMAL)) {
+        flags |= SCRIPT_VERIFY_PQ_MINIMALPUSH;
+    }
+
     return flags;
 }
 
@@ -2554,14 +2560,14 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
                 //  artificially set the default assumed verified block further back.
                 // The test against the minimum chain work prevents the skipping when denied access to any chain at
                 //  least as good as the expected chain.
-                // Blazecoin: 30s blocks make the upstream 2-week equivalent-time gate
-                // (sized for Bitcoin's 10-min spacing) trip during normal IBD whenever the
-                // chain tip is more than ~40k blocks behind the header tip. Since our
-                // defaultAssumeValid hash is hardcoded in source and the nMinimumChainWork
-                // floor + always-on PoW check above already provide the security bounds,
-                // unconditionally skip script verification once we're inside the ancestry
-                // of the assumed-valid block.
-                fScriptChecks = false;
+                // Blazecoin: upstream measures "two weeks" in proof-equivalent time, that is in work at the
+                // tip's difficulty. This chain's difficulty has ranged over seven orders of magnitude, so that
+                // measure covered nearly the whole chain and the skip never engaged during IBD. The gate was
+                // dropped altogether in May 2026; since 2.2.0 it is back, counted in blocks (suggested by a pool
+                // operator): scripts are always verified for the two weeks of blocks below the best
+                // header (40,320 at 30 s spacing), whatever -assumevalid says, for the reasons given above.
+                const int64_t recent_blocks{14 * 24 * 60 * 60 / params.GetConsensus().nPowTargetSpacing};
+                fScriptChecks = (m_chainman.m_best_header->nHeight - pindex->nHeight <= recent_blocks);
             }
         }
     }

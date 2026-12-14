@@ -1377,6 +1377,7 @@ UniValue DeploymentInfo(const CBlockIndex* blockindex, const ChainstateManager& 
     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_SEGWIT);
     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_PHOENIX413); // Blazecoin Era 3
     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_PQSIG); // Blazecoin P2PQH (hard fork by flag height)
+    SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_PQMINIMAL); // Blazecoin minimal pushes in the PQ context (soft fork, ATOMIC_SWAPS.md s2a)
     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_TESTDUMMY);
     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_TAPROOT);
     return softforks;

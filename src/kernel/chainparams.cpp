@@ -94,9 +94,14 @@ public:
         // is legacy-consensus compatibility, not a pending activation.
         consensus.BIP34Height = Consensus::BLAZECOIN_BIP_NEVER_ACTIVE;
         consensus.BIP34Hash = uint256{};
-        consensus.BIP65Height = Consensus::BLAZECOIN_BIP_NEVER_ACTIVE;
-        consensus.BIP66Height = Consensus::BLAZECOIN_BIP_NEVER_ACTIVE;
-        consensus.CSVHeight = Consensus::BLAZECOIN_BIP_NEVER_ACTIVE;
+        // Fork 3a "Timelocks" (ATOMIC_SWAPS.md): H_T = 4,750,000, chosen by the operator 2026-12-08.
+        // BIP65 (CLTV), BIP66 (strict DER) and CSV (BIP68/112/113) become consensus at one height;
+        // a soft fork, all three are mandatory relay policy already. BIP34 and SegWit stay never-active.
+        // One height, named once: the three rules and the rider (below) must never drift apart.
+        const int timelocks_height{4750000};
+        consensus.BIP65Height = timelocks_height;
+        consensus.BIP66Height = timelocks_height;
+        consensus.CSVHeight = timelocks_height;
         consensus.SegwitHeight = Consensus::BLAZECOIN_BIP_NEVER_ACTIVE;
         consensus.MinBIP9WarningHeight = 0;
         consensus.powLimit = uint256{"00000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}; // Blazecoin: ~uint256(0) >> 20
@@ -110,6 +115,9 @@ public:
         // P2PQH (post-quantum output type) hard fork: H_Q chosen by the operator 2026-09-15
         // (PQ_SIGNATURES.md s7, s15). Blocks at height >= 4,250,000 validate with SCRIPT_VERIFY_PQSIG.
         consensus.pqsigHeight = 4250000;
+        // The rider of Fork 3a (ATOMIC_SWAPS.md s2a): minimal pushes in the post-quantum script context,
+        // at the same height H_T.
+        consensus.pqminimalHeight = timelocks_height;
         consensus.nPowTargetTimespan = 60 * 60; // Blazecoin: 1 hour
         consensus.nPowTargetSpacing = 30; // Blazecoin: 30 seconds
         consensus.fPowAllowMinDifficultyBlocks = false;
@@ -137,17 +145,17 @@ public:
         // 2^20 the constant below looks about eight times too large; it is not. Checked
         // 2026-11-30 after a bug-bounty report: getblockheader on the anchor returns exactly it.)
         // Exact chainwork of the assumeValid anchor below (getblockheader .chainwork,
-        // harvested 2026-10-09 from the production Indexer node for 2.1.1; the 2.1.0
-        // value was block 4,168,925's, harvested 2026-08-10) — any valid chain a peer
-        // offers must carry at least this much work.
-        consensus.nMinimumChainWork = uint256{"00000000000000000000000000000000000000000000000001a2e86eece9be5a"};
-        // Block 4,319,107 — tip-200 on the production chain, harvested 2026-10-09 from
+        // harvested 2026-12-14 from the operator's synced Indexer node for 2.2.0; the
+        // 2.1.1 to 2.1.6 value was block 4,319,107's, harvested 2026-10-09) — any valid
+        // chain a peer offers must carry at least this much work.
+        consensus.nMinimumChainWork = uint256{"00000000000000000000000000000000000000000000000008fc1c2dad8d7bd7"};
+        // Block 4,513,647 — tip-200 on the production chain, harvested 2026-12-14 from
         // the operator's synced Indexer node (refresh cadence: every daemon release;
-        // 2.1.0 anchored at 4,168,925). Descends from the hardcoded 4,250,000 (H_Q)
-        // checkpoint, i.e. it sits on the post-quantum side of the fork. Skips
-        // signature verification for blocks deemed valid up to this point; PoW is
-        // still checked.
-        consensus.defaultAssumeValid = uint256{"afff7b70bbdf9b7c3399d21691ad72ace29292151e90f72264eff5c61f1dab4a"};
+        // 2.1.1 to 2.1.6 anchored at 4,319,107). Descends from the hardcoded 4,500,000
+        // checkpoint. Skips signature verification for blocks deemed valid up to this
+        // point, except the two weeks of blocks below the best header (validation.cpp,
+        // since 2.2.0); PoW is still checked.
+        consensus.defaultAssumeValid = uint256{"a84431050a9c451b914b8b1ed932f56e3ade2b61f78791407b047cd5b3f9bbb9"};
 
         /**
          * The message start string is designed to be unlikely to occur in normal data.
@@ -239,13 +247,13 @@ public:
         };
 
         chainTxData = ChainTxData{
-            // Stats at the defaultAssumeValid anchor (block 4,319,107), harvested
-            // 2026-10-09 via getchaintxstats on the production Indexer node
-            // (1-year window for the rate). Refresh together with the anchor.
-            // (2.1.0: block 4,168,925 — 1786376563 / 4688313 / 0.00637.)
-            .nTime    = 1791517204,    // 2026-10-09
-            .tx_count = 4849335,
-            .dTxRate  = 0.00834,
+            // Stats at the defaultAssumeValid anchor (block 4,513,647), harvested
+            // 2026-12-14 via getchaintxstats on the operator's synced Indexer node
+            // (window of 1,051,200 blocks for the rate). Refresh together with the anchor.
+            // (2.1.1: block 4,319,107 — 1791517204 / 4849335 / 0.00834.)
+            .nTime    = 1797246628,    // 2026-12-14
+            .tx_count = 5054377,
+            .dTxRate  = 0.00930,
         };
     }
 };
@@ -650,6 +658,9 @@ public:
                 break;
             case Consensus::BuriedDeployment::DEPLOYMENT_PQSIG:
                 consensus.pqsigHeight = int{height};
+                break;
+            case Consensus::BuriedDeployment::DEPLOYMENT_PQMINIMAL:
+                consensus.pqminimalHeight = int{height};
                 break;
             }
         }

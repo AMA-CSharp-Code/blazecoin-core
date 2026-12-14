@@ -51,11 +51,18 @@ class BIP68Test(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 2
         self.extra_args = [
+            # Blazecoin: the fee floors are zero on this chain, and this test keeps a transaction out of blocks by
+            # pushing its fee rate under the floor. It runs with upstream's floors; the sequence-lock rules it
+            # checks do not depend on them.
             [
                 '-testactivationheight=csv@432',
+                '-minrelaytxfee=0.00001',
+                '-blockmintxfee=0.00001',
             ],
             [
                 '-testactivationheight=csv@432',
+                '-minrelaytxfee=0.00001',
+                '-blockmintxfee=0.00001',
             ],
         ]
 

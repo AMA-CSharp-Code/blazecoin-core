@@ -37,6 +37,8 @@ std::string DeploymentName(Consensus::BuriedDeployment dep)
         return "phoenix413";
     case Consensus::DEPLOYMENT_PQSIG:
         return "pqsig";
+    case Consensus::DEPLOYMENT_PQMINIMAL:
+        return "pqminimal";
     } // no default case, so the compiler can warn about missing cases
     return "";
 }
@@ -57,6 +59,8 @@ std::optional<Consensus::BuriedDeployment> GetBuriedDeployment(const std::string
         return Consensus::BuriedDeployment::DEPLOYMENT_PHOENIX413;
     } else if (name == "pqsig") {
         return Consensus::BuriedDeployment::DEPLOYMENT_PQSIG;
+    } else if (name == "pqminimal") {
+        return Consensus::BuriedDeployment::DEPLOYMENT_PQMINIMAL;
     }
     return std::nullopt;
 }

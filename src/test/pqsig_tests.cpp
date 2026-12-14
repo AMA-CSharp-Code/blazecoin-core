@@ -370,6 +370,66 @@ BOOST_AUTO_TEST_CASE(pqsig_spend)
     }
 }
 
+// The rider of Fork 3a (ATOMIC_SWAPS.md s2a): with SCRIPT_VERIFY_PQ_MINIMALPUSH a P2PQH spend has one valid
+// scriptSig per signature. The same two pushes written with OP_PUSHDATA4 verify without the flag (which is how
+// a miner could change a txid) and fail with it; the wallet's encoding verifies either way; legacy scripts are
+// not touched by the flag.
+BOOST_AUTO_TEST_CASE(pqsig_minimal_push_is_consensus_with_the_flag)
+{
+    static const CScriptWitness no_witness;
+    const unsigned int with_rule{CONSENSUS_PQ_FLAGS | SCRIPT_VERIFY_PQ_MINIMALPUSH};
+    size_t checked{0};
+    for (size_t s = 0; s < V::SPEND_COUNT; ++s) {
+        const auto& sv = V::SPEND[s];
+        const std::string expect{sv.expect};
+        if (expect == "PRE_ACTIVATION" || ExpectedError(expect) != SCRIPT_ERR_OK) continue;
+        const CTransaction tx{sv.tx_ref >= 0 ? DecodeTx(V::SIGHASH[sv.tx_ref].tx, V::SIGHASH[sv.tx_ref].tx_len) : DecodeTx(sv.tx, sv.tx_len)};
+        const auto spk_bytes = H(sv.scriptPubKey);
+        const CScript spk(spk_bytes.begin(), spk_bytes.end());
+        const CScript& honest{tx.vin[sv.input].scriptSig};
+        const TransactionSignatureChecker checker(&tx, sv.input, CAmount{sv.amount}, MissingDataBehavior::FAIL);
+        ScriptError err;
+
+        // The same pushed bytes, each written with OP_PUSHDATA4.
+        CScript twisted;
+        CScript::const_iterator it{honest.begin()};
+        opcodetype opcode;
+        std::vector<unsigned char> item;
+        size_t pushes{0};
+        while (it < honest.end()) {
+            BOOST_REQUIRE(honest.GetOp(it, opcode, item));
+            BOOST_REQUIRE(opcode == OP_PUSHDATA2); // what a wallet writes for 2,420 and 1,313 bytes
+            twisted.insert(twisted.end(), static_cast<unsigned char>(OP_PUSHDATA4));
+            const uint32_t size{static_cast<uint32_t>(item.size())};
+            for (int shift = 0; shift < 32; shift += 8) twisted.insert(twisted.end(), static_cast<unsigned char>(size >> shift));
+            twisted.insert(twisted.end(), item.begin(), item.end());
+            ++pushes;
+        }
+        BOOST_REQUIRE_EQUAL(pushes, 2U);
+        BOOST_REQUIRE_EQUAL(twisted.size(), honest.size() + 4);
+
+        // The wallet's encoding: valid with and without the rule.
+        BOOST_CHECK(VerifyScript(honest, spk, &no_witness, CONSENSUS_PQ_FLAGS, checker, &err));
+        BOOST_CHECK(VerifyScript(honest, spk, &no_witness, with_rule, checker, &err));
+        BOOST_CHECK_EQUAL(ScriptErrorString(err), ScriptErrorString(SCRIPT_ERR_OK));
+        // The re-encoded form: valid before the rule, refused by it.
+        BOOST_CHECK(VerifyScript(twisted, spk, &no_witness, CONSENSUS_PQ_FLAGS, checker, &err));
+        BOOST_CHECK(!VerifyScript(twisted, spk, &no_witness, with_rule, checker, &err));
+        BOOST_CHECK_EQUAL(ScriptErrorString(err), ScriptErrorString(SCRIPT_ERR_MINIMALDATA));
+        ++checked;
+    }
+    BOOST_CHECK_GT(checked, 0U);
+
+    // A legacy script with a non-minimal push: the flag does not reach it, SCRIPT_VERIFY_MINIMALDATA does.
+    const std::vector<unsigned char> loose_bytes{OP_PUSHDATA1, 0x01, 0x01}; // OP_PUSHDATA1 <len 1> <0x01>: OP_1 would be minimal
+    const CScript loose(loose_bytes.begin(), loose_bytes.end());
+    const BaseSignatureChecker none;
+    ScriptError err;
+    BOOST_CHECK(VerifyScript(loose, CScript(), &no_witness, SCRIPT_VERIFY_PQSIG | SCRIPT_VERIFY_PQ_MINIMALPUSH, none, &err));
+    BOOST_CHECK(!VerifyScript(loose, CScript(), &no_witness, SCRIPT_VERIFY_MINIMALDATA, none, &err));
+    BOOST_CHECK_EQUAL(ScriptErrorString(err), ScriptErrorString(SCRIPT_ERR_MINIMALDATA));
+}
+
 BOOST_AUTO_TEST_CASE(pqsig_sizes_and_sigops)
 {
     const auto& tv = V::SIGHASH[2];

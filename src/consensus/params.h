@@ -31,8 +31,11 @@ enum BuriedDeployment : int16_t {
     DEPLOYMENT_PHOENIX413,
     // Blazecoin: P2PQH post-quantum output type / OP_CHECKPQSIG (hard fork) — PQ_SIGNATURES.md
     DEPLOYMENT_PQSIG,
+    // Blazecoin: minimal pushes by consensus in the post-quantum script context (soft fork,
+    // the rider of Fork 3a) — ATOMIC_SWAPS.md s2a
+    DEPLOYMENT_PQMINIMAL,
 };
-constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_PQSIG; }
+constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_PQMINIMAL; }
 
 enum DeploymentPos : uint16_t {
     DEPLOYMENT_TESTDUMMY,
@@ -148,6 +151,14 @@ struct Params {
      *  BLAZECOIN_BIP_NEVER_ACTIVE = "H_Q not yet scheduled"; regtest activates
      *  via -testactivationheight=pqsig@N. */
     int pqsigHeight{BLAZECOIN_BIP_NEVER_ACTIVE};
+    /** Blazecoin: height from which every push in the post-quantum script context
+     *  (SigVersion::PQ) must be minimal by consensus (ATOMIC_SWAPS.md s2a). Blocks at
+     *  height >= pqminimalHeight are validated with SCRIPT_VERIFY_PQ_MINIMALPUSH. A SOFT
+     *  fork: it only removes encodings, and policy already refuses them. It gives a
+     *  P2PQH spend one valid scriptSig per signature, so a miner can no longer change
+     *  its txid (PQ_SIGNATURES.md s3.5.1). BLAZECOIN_BIP_NEVER_ACTIVE = not scheduled;
+     *  regtest activates via -testactivationheight=pqminimal@N. */
+    int pqminimalHeight{BLAZECOIN_BIP_NEVER_ACTIVE};
     bool fPowAllowMinDifficultyBlocks;
     /**
       * Enfore BIP94 timewarp attack mitigation. On testnet4 this also enforces
@@ -191,6 +202,8 @@ struct Params {
             return phoenix413Height;
         case DEPLOYMENT_PQSIG:
             return pqsigHeight;
+        case DEPLOYMENT_PQMINIMAL:
+            return pqminimalHeight;
         } // no default case, so the compiler can warn about missing cases
         return std::numeric_limits<int>::max();
     }

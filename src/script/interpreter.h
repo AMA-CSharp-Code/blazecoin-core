@@ -151,6 +151,13 @@ enum : uint32_t {
     // SCRIPT_VERIFY_DISCOURAGE_OP_SUCCESS).
     SCRIPT_VERIFY_PQSIG = (1U << 21),
 
+    // Blazecoin: every push in the post-quantum script context (SigVersion::PQ) must be
+    // minimal (ATOMIC_SWAPS.md s2a). Set by GetBlockScriptFlags from DEPLOYMENT_PQMINIMAL.
+    // A soft-fork flag: it is SCRIPT_VERIFY_MINIMALDATA's push check made consensus for
+    // the PQ context alone; legacy scripts are not touched. Without SCRIPT_VERIFY_PQSIG
+    // it has no effect (nothing is evaluated in SigVersion::PQ).
+    SCRIPT_VERIFY_PQ_MINIMALPUSH = (1U << 22),
+
     // Constants to point to the highest flag in use. Add new flags above this line.
     //
     SCRIPT_VERIFY_END_MARKER

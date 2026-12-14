@@ -6,7 +6,7 @@
 #define BITCOIN_BITCOIN_CONFIG_H
 
 /* Version Build */
-#define CLIENT_VERSION_BUILD 6
+#define CLIENT_VERSION_BUILD 0
 
 /* Version is release */
 #define CLIENT_VERSION_IS_RELEASE true
@@ -15,7 +15,7 @@
 #define CLIENT_VERSION_MAJOR 2
 
 /* Minor version */
-#define CLIENT_VERSION_MINOR 1
+#define CLIENT_VERSION_MINOR 2
 
 /* Copyright holder(s) before %s replacement */
 #define COPYRIGHT_HOLDERS "The %s developers"
@@ -56,13 +56,13 @@
 #define PACKAGE_NAME "Blazecoin Core"
 
 /* Define to the full name and version of this package. */
-#define PACKAGE_STRING "Blazecoin Core 2.1.6"
+#define PACKAGE_STRING "Blazecoin Core 2.2.0"
 
 /* Define to the home page for this package. */
 #define PACKAGE_URL "https://blazecoin.co.uk/"
 
 /* Define to the version of this package. */
-#define PACKAGE_VERSION "2.1.6"
+#define PACKAGE_VERSION "2.2.0"
 
 /* Define this symbol if the minimal qt platform exists */
 #define QT_QPA_PLATFORM_MINIMAL 1

@@ -157,7 +157,9 @@ static const char* DEFAULT_ASMAP_FILENAME="ip_asn.map";
 /**
  * The PID file facilities.
  */
-static const char* BITCOIN_PID_FILENAME = "bitcoind.pid";
+// Blazecoin: the daemon is blazecoind, so its pid file is blazecoind.pid. Until 2.2.0 the default was the
+// upstream name, bitcoind.pid; tools that find the node by its pid file look for the daemon's own name.
+static const char* BITCOIN_PID_FILENAME = "blazecoind.pid";
 /**
  * True if this process has created a PID file.
  * Used to determine whether we should remove the PID file on shutdown.

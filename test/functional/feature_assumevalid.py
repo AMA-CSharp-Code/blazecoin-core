@@ -118,7 +118,9 @@ class AssumeValidTest(BitcoinTestFramework):
         # Create a transaction spending the coinbase output with an invalid (null) signature
         tx = CTransaction()
         tx.vin.append(CTxIn(COutPoint(self.block1.vtx[0].sha256, 0), scriptSig=b""))
-        tx.vout.append(CTxOut(49 * 100000000, CScript([OP_TRUE])))
+        # Blazecoin: block 1 does not pay 50 coins here; spend half of whatever it paid, so the null signature
+        # is the only thing wrong with the block.
+        tx.vout.append(CTxOut(self.block1.vtx[0].vout[0].nValue // 2, CScript([OP_TRUE])))
         tx.calc_sha256()
 
         block102 = create_block(self.tip, create_coinbase(height), self.block_time, txlist=[tx])

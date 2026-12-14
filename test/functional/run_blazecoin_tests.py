@@ -53,6 +53,19 @@ BLAZECOIN_TESTS = [
     "feature_blazecoin_phoenix413.py",
     "feature_blazecoin_pqsig.py",
     "feature_blazecoin_pq_malleation.py",
+    "feature_blazecoin_timelocks.py",
+    "feature_blazecoin_pidfile.py",
+    # Upstream tests that read the package name or the config file name; they pass now that the
+    # generated test config says Blazecoin Core and feature_settings.py writes blazecoin.conf.
+    "feature_filelock.py",
+    "feature_settings.py",
+    # Fork 3a (ATOMIC_SWAPS.md s7.1): the upstream tests of the three timelock rules, each at its own boundary.
+    "feature_cltv.py",
+    "feature_dersig.py",
+    "feature_csv_activation.py",
+    "feature_bip68_sequence.py",
+    # 2.2.0: script checks for the two weeks of blocks below the best header, whatever -assumevalid says.
+    "feature_assumevalid.py",
     "wallet_blazecoin_pq.py",
     "wallet_blazecoin_sendall_weight.py",
 ]
@@ -105,11 +118,15 @@ if __name__ == "__main__":
     functional_only = "--functional-only" in args
     forwarded = [a for a in args if a not in ("--unit-only", "--functional-only")]
 
+    # Always: the build generators must all write Blazecoin's names (a second's work). A stale one
+    # makes the generated test config wrong, which fails name-reading tests for no fault of the node.
+    names_rc = subprocess.run([sys.executable, os.path.join(repo_root, "build_msvc", "check_generated_names.py")]).returncode
+
     unit_rc = 0
     if not functional_only:
         unit_rc = run_unit_suite(repo_root)
         if unit_only:
-            sys.exit(unit_rc)
+            sys.exit(names_rc or unit_rc)
 
     functional_rc = 0
     if not unit_only:
@@ -119,4 +136,4 @@ if __name__ == "__main__":
         except SystemExit as e:
             functional_rc = int(e.code or 0)
 
-    sys.exit(unit_rc or functional_rc)
+    sys.exit(names_rc or unit_rc or functional_rc)
