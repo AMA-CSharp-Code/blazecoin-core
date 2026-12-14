@@ -2563,8 +2563,8 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
                 // Blazecoin: upstream measures "two weeks" in proof-equivalent time, that is in work at the
                 // tip's difficulty. This chain's difficulty has ranged over seven orders of magnitude, so that
                 // measure covered nearly the whole chain and the skip never engaged during IBD. The gate was
-                // dropped altogether in May 2026; since 2.2.0 it is back, counted in blocks (suggested by a pool
-                // operator): scripts are always verified for the two weeks of blocks below the best
+                // dropped altogether in May 2026; since 2.2.0 it is back, counted in blocks (suggested by Chris of
+                // Miners Haven): scripts are always verified for the two weeks of blocks below the best
                 // header (40,320 at 30 s spacing), whatever -assumevalid says, for the reasons given above.
                 const int64_t recent_blocks{14 * 24 * 60 * 60 / params.GetConsensus().nPowTargetSpacing};
                 fScriptChecks = (m_chainman.m_best_header->nHeight - pindex->nHeight <= recent_blocks);

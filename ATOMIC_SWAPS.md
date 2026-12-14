@@ -108,9 +108,13 @@ It is wrapped in P2SH, which gives a script address like any multisig. Nothing i
 transaction confirms first, then the counterparty funds the other chain. A third party who alters the funding txid
 before it confirms only changes the txid both sides then read from the chain.
 
-- **Timeouts in blocks.** At 30 seconds a block, a 48-hour BLZ refund is 5,760 blocks, about 20 times as many blocks
-  as the same time on Bitcoin. The side that reveals the secret must have the longer timeout. Each venue's BLZ entry
-  must state the 30-second spacing.
+- **Timeouts are clock times, not block heights.** The `<locktime>` in the script is seconds since 1970, and the
+  refund opens when the chain's median time past is after it (BIP113, which this fork activates with CSV). A swap
+  spans two chains and time is the one thing that is the same on both. Counted in blocks, a 48-hour BLZ refund is
+  5,760 blocks only while blocks come every 30 seconds: a chain that slows down keeps a height-locked refund shut
+  while the other chain's lock runs out, and the side that funded second can lose its coins. The side that reveals
+  the secret must have the later lock time. A venue that locks by height needs the 30-second spacing stated in its
+  BLZ entry and a margin that survives a stall; its clock-time option is the better choice where it has one.
 - **Confirmation depth.** A swap should wait **20 confirmations or more** (about 10 minutes) on the BLZ side, not
   the 3 many venues use by default.
 - **Keys are classical.** The post-quantum signature opcode exists only in the post-quantum context, so an HTLC on
@@ -155,7 +159,8 @@ own wallet last**.
 **A proof before any venue.** `blzatomicswap` is a command-line tool that does a full swap with the contract of §3.
 It is in the wallet repository under `Tools/BlzAtomicSwap/`, written fresh in C# and split as §6a describes. On
 private test networks (regtest) it does a full swap, has an early refund refused by the node, and makes the refund
-after the lock from its own records alone with no wallet. Proven that way, in both directions, as of 2026-12-09:
+after the lock from its own records alone with no wallet. Proven that way, in both directions, first on 2026-12-09
+and again on 2026-12-14 with lock times as clock times (§6a) and node 2.2.0 as released:
 
 | Blazecoin against | Node tested |
 |---|---|
@@ -207,12 +212,32 @@ database properties apply to the tool's own record of each swap (the swap journa
 Two more rules: a broadcast that times out is UNKNOWN and is never re-sent blind (read the chain first), and a
 refund the tool cannot make is parked and reported, not retried in a loop.
 
+**Rules added 2026-12-14, after a design, durability and security audit of the proof (all built):**
+
+- **Lock times are clock times, never block heights** (§3). The side that funds second checks the first side's lock
+  on both chains' clocks (median time past), and funds only if the first refund opens later than its own by the
+  margin on both. A contract locked by height is not the swap contract.
+- **A chain whose clock is not the present is not trusted.** If a chain's median time past is hours behind the
+  machine's clock, its node is syncing or cut off or the chain has stopped: nothing is funded and our own secret is
+  not shown. A refund, and a claim with a secret that is already public, are never held back.
+- **The time check is asked again when the claim is sent, not only when it is signed.** The journal records that the
+  claim may have left before the first attempt to send it; from then on it is sent however late.
+- **Our own spend is known by what it pays, not only by its txid**, so a copy mined under another id still completes
+  the swap.
+- **The secret is read from the node's own decoding** of the input that claimed our contract.
+- **A claim or refund can be signed again with a higher fee**, and whichever confirms completes the swap.
+- **The journal save is written through to the disk**, and the journal folder is for its owner alone.
+
+What clock times do not cover: a chain that makes no blocks for longer than the margin can still let the other
+side's refund open first, and after a long stop a claim and the other side's refund can become valid together. The
+margin and the claim safety time are the defence.
+
 **SOLID: how the tool is split, one job per part.**
 
 | Part | Its one job | Notes |
 |---|---|---|
 | Contract builder | Builds and parses the redeem script, the claim and the refund | Pure functions, no network, no disk. The script of §3 |
-| Chain client (one per coin) | Reads a transaction and its depth, broadcasts, tells the height | A small interface. A new coin is a new client and nothing else changes |
+| Chain client (one per coin) | Reads a transaction and its depth, broadcasts, tells the height and the chain's clock (median time past) | A small interface. A new coin is a new client and nothing else changes |
 | Swap journal | Stores each swap's record and its step, flushed | The only part that writes to disk |
 | Swap state machine | Given a record and what the chain shows, names the next step | Pure: no network, no disk, so every state and every crash point is unit-tested |
 | Deadline watcher | Wakes for timeouts and starts the refund | Reads the journal, so it works after a restart |
