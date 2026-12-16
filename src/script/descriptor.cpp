@@ -19,6 +19,7 @@
 
 #include <common/args.h>
 #include <span.h>
+#include <support/cleanse.h>
 #include <util/bip32.h>
 #include <util/check.h>
 #include <util/strencodings.h>
@@ -906,18 +907,18 @@ class PQKHDescriptor final : public DescriptorImpl
     const std::optional<CKeyID> m_seed_id;      //!< ranged seed form: seed id (CKeyID of the seed's marker pubkey)
     const std::vector<unsigned char> m_pubkey;  //!< single public form: the ML-DSA-44 public key
 
-    static bool SeedFromProvider(const SigningProvider& arg, const CKeyID& seed_id, std::vector<unsigned char>& seed32)
+    /** The master seed stays in the CKey that holds it (locked memory, wiped on release): it is never copied out. */
+    static bool SeedFromProvider(const SigningProvider& arg, const CKeyID& seed_id, CKey& seed)
     {
-        CKey key;
-        if (!arg.GetKey(seed_id, key) || !key.IsValid()) return false;
-        seed32.assign(UCharCast(key.begin()), UCharCast(key.end()));
-        return seed32.size() == mldsa44::SEED_SIZE;
+        return arg.GetKey(seed_id, seed) && seed.IsValid() && seed.size() == mldsa44::SEED_SIZE;
     }
 
-    static bool DeriveAt(const std::vector<unsigned char>& seed32, uint32_t index, PQKeyPair& out)
+    static bool DeriveAt(const CKey& seed, uint32_t index, PQKeyPair& out)
     {
-        const uint256 xi = pq::PQSeedForIndex(seed32, index);
-        return mldsa44::KeyGenFromSeed(xi, out.pubkey, out.seckey);
+        uint256 xi = pq::PQSeedForIndex(MakeUCharSpan(seed), index);
+        const bool ok = mldsa44::KeyGenFromSeed(xi, out.pubkey, out.seckey);
+        memory_cleanse(xi.data(), xi.size()); // xi alone gives the whole key
+        return ok;
     }
 
     static CScript ScriptFor(const std::vector<unsigned char>& pubkey, uint256& pqkh)
@@ -940,9 +941,9 @@ protected:
             return true;
         }
         if (type == StringType::PRIVATE) {
-            std::vector<unsigned char> seed32;
-            if (!arg || !SeedFromProvider(*arg, *m_seed_id, seed32)) return false;
-            out = "pqkh(mldsa44:" + HexStr(seed32) + "/*)";
+            CKey seed;
+            if (!arg || !SeedFromProvider(*arg, *m_seed_id, seed)) return false;
+            out = "pqkh(mldsa44:" + HexStr(seed) + "/*)";
             return true;
         }
         out = "pqkh(mldsa44:" + HexStr(*m_seed_id) + "/*)";
@@ -968,9 +969,9 @@ public:
         } else {
             const uint32_t index = static_cast<uint32_t>(pos);
             if (!read_cache || !read_cache->GetCachedPQPubKey(index, pubkey)) {
-                std::vector<unsigned char> seed32;
+                CKey seed;
                 PQKeyPair derived;
-                if (!SeedFromProvider(arg, *m_seed_id, seed32) || !DeriveAt(seed32, index, derived)) return false;
+                if (!SeedFromProvider(arg, *m_seed_id, seed) || !DeriveAt(seed, index, derived)) return false;
                 pubkey = std::move(derived.pubkey);
             }
             // A key that is not an ML-DSA-44 public key's length yields no address at all.
@@ -988,15 +989,14 @@ public:
     void ExpandPrivate(int pos, const SigningProvider& provider, FlatSigningProvider& out) const override
     {
         if (!m_seed_id) return;
-        std::vector<unsigned char> seed32;
+        CKey seed;
         PQKeyPair derived;
-        if (!SeedFromProvider(provider, *m_seed_id, seed32) || !DeriveAt(seed32, static_cast<uint32_t>(pos), derived)) return;
+        if (!SeedFromProvider(provider, *m_seed_id, seed) || !DeriveAt(seed, static_cast<uint32_t>(pos), derived)) return;
         uint256 pqkh;
         ScriptFor(derived.pubkey, pqkh);
         out.pq_keys[pqkh] = std::move(derived);
         // The seed itself, so callers that check "are all private keys present" via out.keys see it.
-        CKey seed_key;
-        if (provider.GetKey(*m_seed_id, seed_key)) out.keys.emplace(*m_seed_id, seed_key);
+        out.keys.emplace(*m_seed_id, seed);
     }
 
     std::optional<int64_t> ScriptSize() const override { return pq::PQ_SCRIPTPUBKEY_SIZE; }

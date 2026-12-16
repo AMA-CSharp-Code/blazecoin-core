@@ -9,7 +9,11 @@
  *    (test/pqsig/generate_pqsig_vectors.py, dilithium-py deterministic=True).
  *  - randombytes.c is not vendored: key generation takes an explicit seed
  *    (crypto_sign_keypair_from_seed in sign.c), so consensus code never links
- *    an RNG. */
+ *    an RNG.
+ *  - Key generation and signing wipe their secret working buffers before they
+ *    return (mldsa_cleanse, cleanse.h): sign.c, poly_uniform_eta and
+ *    poly_uniform_gamma1 in poly.c, shake256 in fips202.c. What they compute is
+ *    unchanged (2026-12-15, from Chris's review of 2.2.0). */
 #ifdef DILITHIUM_RANDOMIZED_SIGNING
 #error "Blazecoin ML-DSA-44 must be built with deterministic signing"
 #endif

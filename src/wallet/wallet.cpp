@@ -2277,10 +2277,29 @@ int CWallet::SegwitActivationHeight() const
     return Params().GetConsensus().DeploymentHeight(Consensus::DEPLOYMENT_SEGWIT);
 }
 
-bool CWallet::IsSegwitActiveForNextBlock() const
+bool CWallet::IsActiveForNextBlock(int activation_height) const
 {
     AssertLockHeld(cs_wallet);
-    return m_last_block_processed_height + 1 >= SegwitActivationHeight();
+    // Same rule as DeploymentActiveAfter(tip): the NEXT block's height is tip + 1. A wallet that has
+    // not processed any block yet (m_last_block_processed_height == -1) is at height "before genesis".
+    return m_last_block_processed_height + 1 >= activation_height;
+}
+
+bool CWallet::IsSegwitActiveForNextBlock() const
+{
+    return IsActiveForNextBlock(SegwitActivationHeight());
+}
+
+std::optional<std::string> CWallet::TimelockWarning(bool absolute, bool relative) const
+{
+    const Consensus::Params& consensus{Params().GetConsensus()};
+    int height{0};
+    if (absolute) height = std::max(height, consensus.DeploymentHeight(Consensus::DEPLOYMENT_CLTV));
+    if (relative) height = std::max(height, consensus.DeploymentHeight(Consensus::DEPLOYMENT_CSV));
+    if (IsActiveForNextBlock(height)) return std::nullopt;
+    const std::string since{height == Consensus::BLAZECOIN_BIP_NEVER_ACTIVE ? "This chain does not enforce timelocks in blocks, so" :
+                                                                              strprintf("This chain enforces timelocks in blocks only from block %d; until then", height)};
+    return "This descriptor uses a timelock (after/older). " + since + " a miner can confirm a spend before the lock, and this descriptor gives no protection.";
 }
 
 const char* CWallet::SegwitUnavailableMessage()
@@ -2294,10 +2313,7 @@ const char* CWallet::SegwitUnavailableMessage()
 
 bool CWallet::IsPQSigActiveForNextBlock() const
 {
-    AssertLockHeld(cs_wallet);
-    // Same rule as DeploymentActiveAfter(tip): the NEXT block's height is tip + 1. A wallet that has
-    // not processed any block yet (m_last_block_processed_height == -1) is at height "before genesis".
-    return m_last_block_processed_height + 1 >= PQSigActivationHeight();
+    return IsActiveForNextBlock(PQSigActivationHeight());
 }
 
 OutputType CWallet::TransactionChangeType(const std::optional<OutputType>& change_type, const std::vector<CRecipient>& vecSend) const

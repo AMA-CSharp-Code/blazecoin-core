@@ -7,6 +7,7 @@
 // encryption, the PSBT proprietary fields, message signing, the derivation vectors
 // (test/pqsig) and the pre-activation refusal to pay a BQ address.
 
+#include <chainparams.h>
 #include <common/signmessage.h>
 #include <consensus/amount.h>
 #include <crypto/mldsa44.h>
@@ -20,6 +21,7 @@
 #include <script/sign.h>
 #include <script/solver.h>
 #include <streams.h>
+#include <support/allocators/secure.h>
 #include <test/pqsig_vector_data.h>
 #include <test/util/setup_common.h>
 #include <util/strencodings.h>
@@ -381,6 +383,29 @@ BOOST_AUTO_TEST_CASE(pq_wallet_message_signing)
 
     // An address the wallet does not own cannot be signed for.
     BOOST_CHECK(m_wallet.SignMessagePQ(message, PQKeyHash(uint256::ONE), sig) == SigningResult::PRIVATE_KEY_NOT_AVAILABLE);
+}
+
+// A secret key lives in memory that is locked and wiped on release, as CKey's does (review of 2.2.0, 2026-12-14).
+static_assert(std::is_same_v<decltype(PQKeyPair::seckey)::allocator_type, secure_allocator<unsigned char>>);
+
+BOOST_AUTO_TEST_CASE(timelock_warning_ends_at_the_mainnet_fork_height)
+{
+    // The words importdescriptors adds for after()/older(), on mainnet's own heights (ATOMIC_SWAPS.md).
+    SelectParams(ChainType::MAIN);
+    {
+        LOCK(m_wallet.cs_wallet);
+        const int fork{Params().GetConsensus().DeploymentHeight(Consensus::DEPLOYMENT_CLTV)};
+        BOOST_CHECK_EQUAL(fork, 4750000);
+        for (const auto& [absolute, relative] : {std::pair{true, false}, {false, true}, {true, true}}) {
+            m_wallet.SetLastBlockProcessed(fork - 2, uint256{}); // the next block is the last one without the rules
+            const auto warning = m_wallet.TimelockWarning(absolute, relative);
+            BOOST_REQUIRE(warning);
+            BOOST_CHECK_MESSAGE(warning->find("only from block 4750000") != std::string::npos, *warning);
+            m_wallet.SetLastBlockProcessed(fork - 1, uint256{}); // the next block is the first one with them
+            BOOST_CHECK(!m_wallet.TimelockWarning(absolute, relative));
+        }
+    }
+    SelectParams(ChainType::REGTEST);
 }
 
 BOOST_AUTO_TEST_CASE(pq_wallet_refuses_pq_outputs_before_activation)

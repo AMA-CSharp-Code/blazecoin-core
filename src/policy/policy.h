@@ -37,15 +37,13 @@ static constexpr unsigned int MAX_P2SH_SIGOPS{15};
 /** The maximum number of sigops we're willing to relay/mine in a single tx */
 static constexpr unsigned int MAX_STANDARD_TX_SIGOPS_COST{MAX_BLOCK_SIGOPS_COST/5};
 /** Default for -incrementalrelayfee, which sets the minimum feerate increase for mempool limiting or replacement **/
-// Blazecoin: 0 (was 1000) — REQUIRED for the DEFAULT_MIN_RELAY_TX_FEE=0 free-send default to
-// actually take effect. When -minrelaytxfee is not set explicitly, node/mempool_args.cpp bumps
-// min_relay_feerate UP to incremental_relay_feerate; with the stock 1000 that silently re-floored
-// the relay fee to 0.00001 and rejected 0-fee relay (design-audit finding D3), so a fresh install
-// did NOT relay legacy free sends without an explicit conf line. Zeroing this lets the 0 relay-fee
-// default stand with no blazecoin.conf override. Trade-off (low-activity solo-mined chain): RBF
-// replacements no longer must pay an extra per-byte increment, and the mempool-full eviction floor
-// increments by 0 — both fine here since the mempool never fills and free-send is the intent.
-static constexpr unsigned int DEFAULT_INCREMENTAL_RELAY_FEE{0};
+// Blazecoin: upstream's 1000 again. It was 0 from 2026-07-06 to 2.2.0, because node/mempool_args.cpp raised
+// the minimum relay fee to this value and so refused free sends (design-audit finding D3). But this is also
+// what makes a replacement pay for its own relay and what lifts the floor of a full mempool: at 0 anyone could
+// replace a transaction for one base unit, again and again, or keep the mempool full for nothing (review of
+// 2.2.0, Chris of Miners Haven, 2026-12-14). The two fees are separate now: mempool_args.cpp no longer raises
+// one to the other, so a free send still relays while the mempool has room.
+static constexpr unsigned int DEFAULT_INCREMENTAL_RELAY_FEE{1000};
 /** Default for -bytespersigop */
 static constexpr unsigned int DEFAULT_BYTES_PER_SIGOP{20};
 /** Default for -permitbaremultisig */
@@ -71,10 +69,9 @@ static constexpr unsigned int MAX_STANDARD_PQ_SCRIPTSIG_SIZE{3739};
  * outputs below the new threshold */
 static constexpr unsigned int DUST_RELAY_TX_FEE{3000};
 /** Default for -minrelaytxfee, minimum relay fee for transactions */
-// Blazecoin: 0 (was 1000) so the mempool ACCEPTS V1.5's free / 0-fee 0.8.x sends.
-// Pairs with DEFAULT_BLOCK_MIN_TX_FEE=0 (accept + mine) and the SCRIPT_VERIFY_LOW_S
-// removal (high-S sigs). Baked into the default so a fresh install relays legacy sends
-// with no conf. (Fee estimation buckets use the separate MIN_BUCKET_FEERATE, so this
+// Blazecoin: 0 (was 1000) so the mempool ACCEPTS free / 0-fee sends.
+// Pairs with DEFAULT_BLOCK_MIN_TX_FEE=0 (accept + mine). Baked into the default so a
+// fresh install relays free sends with no conf. (Fee estimation buckets use the separate MIN_BUCKET_FEERATE, so this
 // does not invalidate estimate files.)
 static constexpr unsigned int DEFAULT_MIN_RELAY_TX_FEE{0};
 /** Default for -limitancestorcount, max number of in-mempool ancestors */
@@ -129,10 +126,12 @@ static constexpr unsigned int STANDARD_SCRIPT_VERIFY_FLAGS{MANDATORY_SCRIPT_VERI
                                                              SCRIPT_VERIFY_CLEANSTACK |
                                                              SCRIPT_VERIFY_MINIMALIF |
                                                              SCRIPT_VERIFY_NULLFAIL |
-                                                             // SCRIPT_VERIFY_LOW_S intentionally omitted so the mempool accepts
-                                                             // legacy 0.8.x (Blazecoin V1.5) high-S signatures, which would
-                                                             // otherwise be rejected as non-standard and never relay/confirm.
-                                                             // Low-S is policy (malleability), not consensus, so this is safe.
+                                                             // Blazecoin: left out up to 2.2.0 so that 0.8.x (V1.5) wallets'
+                                                             // high-S signatures relayed. No 0.8.x client can follow the chain
+                                                             // past the post-quantum fork (4,250,000), and without this rule
+                                                             // anyone who sees a legacy spend can relay it under another txid.
+                                                             // Policy only: a high-S signature stays valid in a block.
+                                                             SCRIPT_VERIFY_LOW_S |
                                                              SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM |
                                                              SCRIPT_VERIFY_WITNESS_PUBKEYTYPE |
                                                              SCRIPT_VERIFY_CONST_SCRIPTCODE |

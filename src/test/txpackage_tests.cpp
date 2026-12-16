@@ -951,8 +951,7 @@ BOOST_FIXTURE_TEST_CASE(package_cpfp_tests, TestChain100Setup)
                     strprintf("rich parent: expected fee %s, got %s", high_parent_fee, it_parent->second.m_base_fees.value()));
             BOOST_CHECK(it_parent->second.m_effective_feerate == CFeeRate(high_parent_fee, GetVirtualTransactionSize(*tx_parent_rich)));
             BOOST_CHECK_EQUAL(it_child->second.m_result_type, MempoolAcceptResult::ResultType::INVALID);
-            // Blazecoin: the min relay fee is 0 (free-send, see DEFAULT_MIN_RELAY_TX_FEE /
-            // DEFAULT_INCREMENTAL_RELAY_FEE in policy.h), so upstream's expected
+            // Blazecoin: the min relay fee is 0 (free-send, see DEFAULT_MIN_RELAY_TX_FEE in policy.h), so upstream's expected
             // TX_MEMPOOL_POLICY / "min relay fee not met" can never fire for this 0-fee child —
             // it passes the relay-fee check and instead fails the mocked dynamic mempool minimum
             // feerate (MockMempoolMinFee(5000) above) as TX_RECONSIDERABLE.

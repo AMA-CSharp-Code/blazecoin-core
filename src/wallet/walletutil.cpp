@@ -11,6 +11,7 @@
 #include <common/args.h>
 #include <key_io.h>
 #include <logging.h>
+#include <support/cleanse.h>
 
 namespace wallet {
 fs::path GetWalletDir()
@@ -114,18 +115,20 @@ WalletDescriptor GeneratePQWalletDescriptor(const CKey& master_key, bool interna
     HashWriter hasher{TaggedHash("Blazecoin/PQ/master")};
     hasher.write(AsBytes(Span{UCharCast(master_key.begin()), master_key.size()}));
     hasher << static_cast<uint8_t>(internal ? 1 : 0);
-    const uint256 master_seed = hasher.GetSHA256();
+    uint256 master_seed = hasher.GetSHA256();
+    seed_key.Set(master_seed.begin(), master_seed.end(), /*fCompressedIn=*/true);
+    memory_cleanse(master_seed.data(), master_seed.size());
+    if (!seed_key.IsValid()) {
+        // Only reachable if the seed is not a usable secp256k1 secret (probability ~2^-128).
+        throw std::runtime_error(std::string(__func__) + ": the post-quantum seed is not usable as key material");
+    }
 
-    const std::string desc_str = "pqkh(mldsa44:" + HexStr(master_seed) + "/*)";
-
+    // Built from the seed's public id, so the seed itself is never written out as text.
+    const std::string desc_str = "pqkh(mldsa44:" + HexStr(seed_key.GetPubKey().GetID()) + "/*)";
     FlatSigningProvider keys;
     std::string error;
     std::unique_ptr<Descriptor> desc = Parse(desc_str, keys, error, false);
-    if (!desc || keys.keys.size() != 1) {
-        // Only reachable if the seed is not a usable secp256k1 secret (probability ~2^-128).
-        throw std::runtime_error(std::string(__func__) + ": cannot build the post-quantum descriptor: " + error);
-    }
-    seed_key = keys.keys.begin()->second;
+    if (!desc) throw std::runtime_error(std::string(__func__) + ": cannot build the post-quantum descriptor: " + error);
     WalletDescriptor w_desc(std::move(desc), creation_time, 0, 0, 0);
     return w_desc;
 }

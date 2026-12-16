@@ -6,6 +6,7 @@
 #include "poly.h"
 #include "symmetric.h"
 #include "fips202.h"
+#include "cleanse.h"
 
 /*************************************************
 * Name:        crypto_sign_keypair_from_seed
@@ -68,6 +69,12 @@ int crypto_sign_keypair_from_seed(uint8_t *pk, uint8_t *sk, const uint8_t seed[S
   shake256(tr, TRBYTES, pk, CRYPTO_PUBLICKEYBYTES);
   pack_sk(sk, rho, tr, key, &t0, &s1, &s2);
 
+  /* Blazecoin: no secret stays on the stack */
+  mldsa_cleanse(seedbuf, sizeof(seedbuf));
+  mldsa_cleanse(&s1, sizeof(s1));
+  mldsa_cleanse(&s1hat, sizeof(s1hat));
+  mldsa_cleanse(&s2, sizeof(s2));
+  mldsa_cleanse(&t0, sizeof(t0));
   return 0;
 }
 
@@ -190,6 +197,18 @@ rej:
   /* Write signature */
   pack_sig(sig, sig, &z, &h);
   *siglen = CRYPTO_BYTES;
+
+  /* Blazecoin: no secret stays on the stack. y with a published z gives s1 away, and z, h and w0 hold
+   * what a rejected round computed from the key */
+  mldsa_cleanse(seedbuf, sizeof(seedbuf));
+  mldsa_cleanse(&s1, sizeof(s1));
+  mldsa_cleanse(&s2, sizeof(s2));
+  mldsa_cleanse(&t0, sizeof(t0));
+  mldsa_cleanse(&y, sizeof(y));
+  mldsa_cleanse(&z, sizeof(z));
+  mldsa_cleanse(&w0, sizeof(w0));
+  mldsa_cleanse(&h, sizeof(h));
+  mldsa_cleanse(&state, sizeof(state));
   return 0;
 }
 

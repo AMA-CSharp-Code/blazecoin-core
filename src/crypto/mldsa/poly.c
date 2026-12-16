@@ -5,6 +5,7 @@
 #include "reduce.h"
 #include "rounding.h"
 #include "symmetric.h"
+#include "cleanse.h"
 
 #ifdef DBENCH
 #include "test/cpucycles.h"
@@ -450,6 +451,10 @@ void poly_uniform_eta(poly *a,
     stream256_squeezeblocks(buf, 1, &state);
     ctr += rej_eta(a->coeffs + ctr, N - ctr, buf, STREAM256_BLOCKBYTES);
   }
+
+  /* Blazecoin: the stream is the secret vectors s1 and s2 */
+  mldsa_cleanse(buf, sizeof(buf));
+  mldsa_cleanse(&state, sizeof(state));
 }
 
 /*************************************************
@@ -474,6 +479,10 @@ void poly_uniform_gamma1(poly *a,
   stream256_init(&state, seed, nonce);
   stream256_squeezeblocks(buf, POLY_UNIFORM_GAMMA1_NBLOCKS, &state);
   polyz_unpack(a, buf);
+
+  /* Blazecoin: the stream is the one-time mask y */
+  mldsa_cleanse(buf, sizeof(buf));
+  mldsa_cleanse(&state, sizeof(state));
 }
 
 /*************************************************

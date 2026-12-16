@@ -34,6 +34,7 @@ from test_framework.util import (
 )
 
 H_Q = 150
+H_T = 5000     # the timelock rules, far above this test's blocks
 NOT_STANDARD = f"post-quantum outputs are not standard until block {H_Q}"
 PQ_SCRIPTSIG_HEX_LEN = 2 * 3739
 PQ_PUBKEY_HEX_LEN = 2 * 1312
@@ -46,7 +47,7 @@ class BlazecoinPQWalletTest(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 1
         self.setup_clean_chain = True
-        self.extra_args = [[f"-testactivationheight=pqsig@{H_Q}", "-acceptnonstdtxn=0", "-keypool=50"]]
+        self.extra_args = [[f"-testactivationheight=pqsig@{H_Q}", f"-testactivationheight=cltv@{H_T}", f"-testactivationheight=csv@{H_T}", "-acceptnonstdtxn=0", "-keypool=50"]]
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()
@@ -282,17 +283,31 @@ class BlazecoinPQWalletTest(BitcoinTestFramework):
         assert_equal(res[0]["success"], False)
         assert "Cannot expand descriptor" in res[0]["error"]["message"]
 
-        self.log.info("importdescriptors warns that a timelock (after/older) is not enforced on this chain")
-        # Bug-bounty report 2026-11-06: BIP65/68/112 are never active here, so a CLTV/CSV descriptor imported with no
-        # word about it. The import still succeeds (the script is valid) - with the warning.
+        self.log.info(f"importdescriptors warns that a timelock (after/older) is not enforced before block {H_T}")
+        # Bug-bounty report 2026-11-06: while BIP65/68/112 are not active a CLTV/CSV descriptor gives no protection,
+        # and importing one said nothing. The import still succeeds (the script is valid) - with the warning.
+        timelocked = []
         pubkey = miner.getaddressinfo(mine_addr)["pubkey"]
         for locked in (f"wsh(and_v(v:pk({pubkey}),after(1000000)))", f"wsh(and_v(v:pk({pubkey}),older(144)))"):
             desc = node.getdescriptorinfo(locked)["descriptor"]
+            timelocked.append(desc)
             res = watch.importdescriptors([{"desc": desc, "timestamp": "now"}])[0]
             assert_equal(res["success"], True)
-            assert any("does not enforce timelocks" in w for w in res.get("warnings", [])), res
+            assert any(f"enforces timelocks in blocks only from block {H_T}" in w for w in res.get("warnings", [])), res
         plain = node.getdescriptorinfo(f"pkh({pubkey})")["descriptor"]
         assert not any("timelock" in w for w in watch.importdescriptors([{"desc": plain, "timestamp": "now"}])[0].get("warnings", []))
+
+        self.log.info("... and says nothing once the rules are active for the next block (review of 2.2.0, 2026-12-14)")
+        next_block = node.getblockcount() + 1
+        self.restart_node(0, extra_args=[a.replace(f"@{H_T}", f"@{next_block}") for a in self.extra_args[0]])
+        for name in ("miner", "pq", "watch", "restored"):
+            if name not in node.listwallets():
+                node.loadwallet(name)
+        miner, pq, watch, restored = (node.get_wallet_rpc(name) for name in ("miner", "pq", "watch", "restored"))
+        for desc in timelocked:
+            res = watch.importdescriptors([{"desc": desc, "timestamp": "now"}])[0]
+            assert_equal(res["success"], True)
+            assert not any("timelock" in w for w in res.get("warnings", [])), res
 
         self.log.info("Encryption: the PQ seed rides the encrypted-key path; a restart keeps the cached pubkeys")
         addr5 = pq.getnewaddress("", "pq")

@@ -30,7 +30,7 @@ call for a cutover. It is also the reason a Lightning repo cannot be started: **
 | **SegWit** | `SegwitHeight` never; but `GetBlockScriptFlags` still sets `SCRIPT_VERIFY_WITNESS \| TAPROOT` unconditionally (upstream Core 28 buries them), while `IsWitnessEnabled` is false | A `blz1…` output can be *created* (any P2WPKH/P2WSH script is a valid output) but never spent: spending needs witness data, and pre-activation `ContextualCheckBlock` rejects any block carrying witness (`unexpected-witness`, `CheckWitnessMalleation`). **Coins sent to bech32 are burned.** Every head guards against it (desktop `AutoPayoutService.IsUnsafeSegwitAddress`, `BlazecoindRpcService`; lite `BlazecoinChain` "legacy-only"; `libblz-lite` accepts only `B…`/`BQ…`). |
 | **CSV** | never | `OP_CHECKSEQUENCEVERIFY` is a NOP2-style no-op; `nSequence` relative locks are not enforced (`LOCKTIME_VERIFY_SEQUENCE` never set, `validation.cpp:2640`); block time rule is `nTime > median`, not BIP113 MTP for tx locktime |
 | **CLTV** | never | `OP_CHECKLOCKTIMEVERIFY` is a no-op |
-| **Strict DER** | never | high-S and non-canonical encodings are valid in blocks. **Deliberate**: `SCRIPT_VERIFY_LOW_S` is also omitted from *standardness* so 0.8.x-era high-S sends relay and mine (`policy.h:132`) |
+| **Strict DER** | never | high-S and non-canonical encodings are valid in blocks. `SCRIPT_VERIFY_LOW_S` was also omitted from *standardness* up to 2.2.0, for 0.8.x-era sends; it is back since 2026-12-15 (`policy.h`) |
 | **BIP34** | never | coinbase need not carry the height; block version ≥ 2 not required |
 | **Taproot** | BIP9 never-active | Schnorr/Tapscript unavailable |
 
@@ -44,7 +44,7 @@ Testnet4/regtest set all five heights to **1** (`chainparams.cpp` ~line 352) —
 | Revocable commitment with a to-self delay | breach remedy: the cheating party's output is spendable by them only after N blocks, by the victim immediately with the revocation key | **CSV** (BIP68/112) for the relative timelock |
 | HTLC timeouts | routed payments must expire on-chain if not settled | **CLTV** (BIP65) for the absolute timelock |
 | Canonical signatures | LN peers exchange signatures the specs require to be strict-DER, low-S | **BIP66** in consensus; **LOW_S** at least in standardness (see §5) |
-| Fee estimation, RBF-adjacent policy, mempool acceptance of child transactions | LN daemons drive `estimatesmartfee`, `sendrawtransaction`, anchors, CPFP | present in Core 28; Blazecoin's `minrelaytxfee = 0` / `incrementalrelayfee = 0` free-send policy is *non-standard for LN fee logic* — a config question, not a fork question |
+| Fee estimation, RBF-adjacent policy, mempool acceptance of child transactions | LN daemons drive `estimatesmartfee`, `sendrawtransaction`, anchors, CPFP | present in Core 28; Blazecoin's `minrelaytxfee = 0` free-send policy is *non-standard for LN fee logic* — a config question, not a fork question |
 | Block time | timelock arithmetic is in blocks | 30 s blocks: every BIP68/CLTV delta is ~20× shorter in wall time than on Bitcoin; LN's defaults (`to_self_delay` 144 → 72 min here) need re-tuning, not code |
 
 Taproot is **not** required for classic BOLT channels. Simple-taproot channels are optional and can wait.
@@ -83,7 +83,8 @@ release if it comes first).
 
 ## 5. Policy changes that ride with it
 
-- **LOW_S standardness.** Today omitted so legacy high-S sends relay. LN requires low-S signatures from peers but that
+- **LOW_S standardness: DONE 2026-12-15, option (b) without waiting for `H_S`.** V1.5 was retired by the post-quantum
+  fork, and no high-S signature is in the last 90,000 blocks. The text below is the earlier reasoning. Then omitted so legacy high-S sends relay. LN requires low-S signatures from peers but that
   is enforced by the LN daemons, not the chain. Options: (a) keep omitted — legacy sends keep working, LN unaffected;
   (b) add `SCRIPT_VERIFY_LOW_S` to standardness at `H_S` — the 0.8.x compatibility promise ends. Recommended **(a)**
   until a real listing changes who is sending; record it as a standing decision.
@@ -157,7 +158,7 @@ or the address set (it adds one). It does not remove the free-send policy. It do
 2. `H_S` — a round number with ≥ 2 weeks of margin after every node and head runs fork code.
 3. Taproot at `H_S`: yes / later.
 4. BIP34 at `H_S`: yes (recommended) / no.
-5. LOW_S standardness: keep omitted (recommended) / enforce.
+5. LOW_S standardness: ~~keep omitted~~ enforced since 2026-12-15 (s5).
 6. LN implementation to port: LND / Core Lightning — decided after `H_S`, not before.
 
 ## 12. References

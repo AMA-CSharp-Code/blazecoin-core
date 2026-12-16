@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "fips202.h"
+#include "cleanse.h"
 
 #define NROUNDS 24
 #define ROL(a, offset) ((a << offset) ^ (a >> (64-offset)))
@@ -731,6 +732,9 @@ void shake256(uint8_t *out, size_t outlen, const uint8_t *in, size_t inlen)
   outlen -= nblocks*SHAKE256_RATE;
   out += nblocks*SHAKE256_RATE;
   shake256_squeeze(out, outlen, &state);
+
+  /* Blazecoin: key generation expands its seed here */
+  mldsa_cleanse(&state, sizeof(state));
 }
 
 /*************************************************

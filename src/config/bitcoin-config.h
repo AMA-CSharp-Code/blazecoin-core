@@ -6,7 +6,7 @@
 #define BITCOIN_BITCOIN_CONFIG_H
 
 /* Version Build */
-#define CLIENT_VERSION_BUILD 0
+#define CLIENT_VERSION_BUILD 1
 
 /* Version is release */
 #define CLIENT_VERSION_IS_RELEASE true
@@ -50,19 +50,19 @@
 #define HAVE_DECL_SETSID 0
 
 /* Define to the address where bug reports for this package should be sent. */
-#define PACKAGE_BUGREPORT "https://github.com/AMA-CSharp-Code/Blazecoin_Wallet_V2_Core/issues"
+#define PACKAGE_BUGREPORT "https://github.com/AMA-CSharp-Code/blazecoin-core/issues"
 
 /* Define to the full name of this package. */
 #define PACKAGE_NAME "Blazecoin Core"
 
 /* Define to the full name and version of this package. */
-#define PACKAGE_STRING "Blazecoin Core 2.2.0"
+#define PACKAGE_STRING "Blazecoin Core 2.2.1"
 
 /* Define to the home page for this package. */
 #define PACKAGE_URL "https://blazecoin.co.uk/"
 
 /* Define to the version of this package. */
-#define PACKAGE_VERSION "2.2.0"
+#define PACKAGE_VERSION "2.2.1"
 
 /* Define this symbol if the minimal qt platform exists */
 #define QT_QPA_PLATFORM_MINIMAL 1

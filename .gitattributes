@@ -1,2 +1,4 @@
 src/clientversion.cpp export-subst
+# Tracked although .gitignore lists it (the Windows build compiles with it): the same bytes on every checkout.
+src/config/bitcoin-config.h text eol=lf
 vps/*.sh eol=lf

@@ -63,11 +63,10 @@ util::Result<void> ApplyArgsManOptions(const ArgsManager& argsman, const CChainP
         } else {
             return util::Error{AmountErrMsg("minrelaytxfee", argsman.GetArg("-minrelaytxfee", ""))};
         }
-    } else if (mempool_opts.incremental_relay_feerate > mempool_opts.min_relay_feerate) {
-        // Allow only setting incremental fee to control both
-        mempool_opts.min_relay_feerate = mempool_opts.incremental_relay_feerate;
-        LogPrintf("Increasing minrelaytxfee to %s to match incrementalrelayfee\n", mempool_opts.min_relay_feerate.ToString());
     }
+    // Blazecoin: upstream raises the minimum relay fee to the incremental one here when only the latter is set. The
+    // two are separate on this chain: free sends relay (-minrelaytxfee=0) while a replacement, or a transaction that
+    // displaces others from a full mempool, pays the increment. See DEFAULT_INCREMENTAL_RELAY_FEE in policy.h.
 
     // Feerate used to define dust.  Shouldn't be changed lightly as old
     // implementations may inadvertently create non-standard transactions

@@ -25,8 +25,19 @@ constexpr size_t SEED_SIZE = 32;
 constexpr size_t MAX_CTX_SIZE = 255;
 
 /** ML-DSA.KeyGen_internal(xi): expand a 32-byte seed into (pk, sk).
- *  Returns false only if seed32 is not exactly SEED_SIZE bytes. */
-bool KeyGenFromSeed(Span<const unsigned char> seed32, std::vector<unsigned char>& pk, std::vector<unsigned char>& sk);
+ *  Returns false only if a size is wrong: SEED_SIZE, PUBKEY_SIZE, SECKEY_SIZE. */
+bool KeyGenFromSeed(Span<const unsigned char> seed32, Span<unsigned char> pk, Span<unsigned char> sk);
+
+/** The same, sizing the caller's vectors. The caller chooses where the secret key lives: a wallet gives a
+ *  vector with secure_allocator (PQKeyPair), and this file need not know that allocator. */
+template <typename SecretAllocator>
+bool KeyGenFromSeed(Span<const unsigned char> seed32, std::vector<unsigned char>& pk, std::vector<unsigned char, SecretAllocator>& sk)
+{
+    if (seed32.size() != SEED_SIZE) return false;
+    pk.assign(PUBKEY_SIZE, 0);
+    sk.assign(SECKEY_SIZE, 0);
+    return KeyGenFromSeed(seed32, Span<unsigned char>{pk}, Span<unsigned char>{sk});
+}
 
 /** Deterministic ML-DSA.Sign(sk, msg, ctx) (FIPS 204 s5.2 with rnd = 0^32).
  *  Returns false if sk is not SECKEY_SIZE bytes or ctx exceeds MAX_CTX_SIZE. */

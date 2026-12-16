@@ -657,6 +657,8 @@ public:
     int PQSigActivationHeight() const;
     /** Blazecoin: SegWit's activation height (never on mainnet). A bech32/bech32m output made before it can never be spent. */
     int SegwitActivationHeight() const;
+    /** True when a rule that starts at activation_height applies to the block after the wallet's last processed one. */
+    bool IsActiveForNextBlock(int activation_height) const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     /** True once SegWit is active for the next block - the only time a witness address or output is any use. */
     bool IsSegwitActiveForNextBlock() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     /** The output types whose coins need witness data to spend: bech32 / bech32m (witness programs) and p2sh-segwit
@@ -673,6 +675,9 @@ public:
     /** Blazecoin: whether DEPLOYMENT_PQSIG is active for the block after the wallet's last processed block -
      *  the condition under which the mempool will accept a transaction paying to or spending a P2PQH output. */
     bool IsPQSigActiveForNextBlock() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    /** Blazecoin: what to tell someone who uses a script with an absolute (CLTV, after) or relative (CSV, older)
+     *  timelock while blocks do not enforce it yet (BIP65 / BIP68+112, ATOMIC_SWAPS.md). Nothing once they do. */
+    std::optional<std::string> TimelockWarning(bool absolute, bool relative) const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
 
     /**
      * Fills out a PSBT with information from the wallet. Fills in UTXOs if we have

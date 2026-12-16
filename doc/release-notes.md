@@ -2,8 +2,8 @@
 > upstream Bitcoin Core 28.0 release notes** — the base this fork was cut from.
 > Nothing below describes Blazecoin: the URLs, ports, datadir names and
 > contributor credits are Bitcoin's. For what actually changed on this chain
-> (consensus deltas, policy, ports, deploy state), read **`BLAZECOIN_V2.md`**
-> at the repo root — the authoritative fork document. The regenerated
+> read `PHOENIX_413.md`, `PQ_SIGNATURES.md` and `ATOMIC_SWAPS.md` at the repo
+> root (the three forks) and the notes of each release. The regenerated
 > `doc/man/*.1` pages are likewise upstream-branded and not Blazecoin-specific.
 
 Bitcoin Core version 28.0 is now available from:

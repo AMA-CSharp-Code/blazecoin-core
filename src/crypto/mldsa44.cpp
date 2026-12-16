@@ -4,11 +4,15 @@
 
 #include <crypto/mldsa44.h>
 
+#include <support/cleanse.h>
+
 extern "C" {
+#include <crypto/mldsa/cleanse.h>
 #include <crypto/mldsa/params.h>
 #include <crypto/mldsa/sign.h>
-}
 
+void mldsa_cleanse(void* ptr, size_t len) { memory_cleanse(ptr, len); }
+}
 
 namespace mldsa44 {
 
@@ -17,11 +21,9 @@ static_assert(SECKEY_SIZE == CRYPTO_SECRETKEYBYTES, "vendored ML-DSA is not mode
 static_assert(SIG_SIZE == CRYPTO_BYTES, "vendored ML-DSA is not mode 2");
 static_assert(SEED_SIZE == SEEDBYTES, "unexpected seed size");
 
-bool KeyGenFromSeed(Span<const unsigned char> seed32, std::vector<unsigned char>& pk, std::vector<unsigned char>& sk)
+bool KeyGenFromSeed(Span<const unsigned char> seed32, Span<unsigned char> pk, Span<unsigned char> sk)
 {
-    if (seed32.size() != SEED_SIZE) return false;
-    pk.assign(PUBKEY_SIZE, 0);
-    sk.assign(SECKEY_SIZE, 0);
+    if (seed32.size() != SEED_SIZE || pk.size() != PUBKEY_SIZE || sk.size() != SECKEY_SIZE) return false;
     crypto_sign_keypair_from_seed(pk.data(), sk.data(), seed32.data());
     return true;
 }

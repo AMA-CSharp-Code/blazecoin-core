@@ -434,13 +434,11 @@ BOOST_AUTO_TEST_CASE(MempoolAncestorIndexingTest)
 
 BOOST_AUTO_TEST_CASE(MempoolSizeLimitTest)
 {
-    // Blazecoin: the default incremental relay feerate is now 0 (D3 free-send fix in
-    // policy.h). This test exercises the rolling-minimum-fee decay whose floor IS the
-    // incremental relay feerate, so build a local pool pinned to the historical 1000
-    // value — otherwise the "+incremental" and "never drop below 1000" assertions below
-    // collapse to 0 and stop covering the decay/floor behaviour.
+    // Blazecoin: with the default options on purpose. The floor of a full mempool IS the default incremental relay
+    // feerate, and a default of 0 (2026-07-06 to 2.2.0) made refilling a full mempool free.
     auto mempool_opts = MemPoolOptionsForTest(m_node);
-    mempool_opts.incremental_relay_feerate = CFeeRate(1000);
+    BOOST_CHECK(mempool_opts.incremental_relay_feerate == CFeeRate(1000));
+    BOOST_CHECK(mempool_opts.min_relay_feerate == CFeeRate(0));
     bilingual_str mempool_error;
     MemPoolTest pool{mempool_opts, mempool_error};
     BOOST_REQUIRE(mempool_error.empty());

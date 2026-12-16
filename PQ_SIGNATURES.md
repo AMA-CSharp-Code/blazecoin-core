@@ -231,7 +231,7 @@ Reported through the bug bounty on 2026-12-03 and confirmed by our own test
 - **What it can upset.** Anything that follows a payment by its txid before it confirms, and any
   unconfirmed transaction that spends its change: the child refers to a txid that no longer exists.
   The node wallet handles the conflict as it does for any double-spend. This is the same class as the
-  ECDSA high-S malleability this chain accepts by design (`BLAZECOIN_V2.md`), with a higher bar: that
+  ECDSA high-S malleability this chain's mempool accepted up to 2.2.0, with a higher bar: that
   one any peer can relay, this one only a miner can mine.
 - **Fix.** Require minimal pushes in `SigVersion::PQ` by consensus. It makes fewer transactions
   valid, so it is a **soft fork**: old nodes accept every block new miners make. Decided 2026-12-03:

@@ -12,6 +12,7 @@
 #include <pubkey.h>
 #include <script/keyorigin.h>
 #include <script/script.h>
+#include <support/allocators/secure.h>
 #include <sync.h>
 
 struct ShortestVectorFirstComparator
@@ -153,7 +154,7 @@ std::optional<std::vector<std::tuple<int, std::vector<unsigned char>, int>>> Inf
 struct PQKeyPair
 {
     std::vector<unsigned char> pubkey;
-    std::vector<unsigned char> seckey;
+    std::vector<unsigned char, secure_allocator<unsigned char>> seckey; //!< locked and wiped on release, as CKey is
 };
 
 class SigningProvider

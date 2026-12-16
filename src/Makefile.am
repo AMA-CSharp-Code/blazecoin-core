@@ -566,6 +566,7 @@ crypto_libbitcoin_crypto_base_la_LDFLAGS = $(AM_LDFLAGS) -static
 crypto_libbitcoin_crypto_base_la_SOURCES = \
   crypto/aes.cpp \
   crypto/aes.h \
+  crypto/mldsa/cleanse.h \
   crypto/mldsa/config.h \
   crypto/mldsa/fips202.c \
   crypto/mldsa/fips202.h \

@@ -226,12 +226,8 @@ BOOST_FIXTURE_TEST_CASE(rbf_helper_functions, TestChain100Setup)
     BOOST_CHECK(EntriesAndTxidsDisjoint({entry2_normal}, {tx1->GetHash()}, unused_txid) == std::nullopt);
 
     // Tests for PaysForRBF
-    // Blazecoin sets DEFAULT_INCREMENTAL_RELAY_FEE to 0 (free-send, see policy.h / audit D3), but
-    // PaysForRBF's per-vsize increment math must still be exercised with a NON-zero increment — the
-    // assertions below assume a 1 sat/vByte increment (1000 sat/kvB), so pin it explicitly here
-    // instead of reading the (now 0) default.
-    const CFeeRate incremental_relay_feerate{1000};
-    const CFeeRate higher_relay_feerate{2 * 1000};
+    const CFeeRate incremental_relay_feerate{DEFAULT_INCREMENTAL_RELAY_FEE};
+    const CFeeRate higher_relay_feerate{2 * DEFAULT_INCREMENTAL_RELAY_FEE};
     // Must pay at least as much as the original.
     BOOST_CHECK(PaysForRBF(/*original_fees=*/high_fee,
                            /*replacement_fees=*/high_fee,

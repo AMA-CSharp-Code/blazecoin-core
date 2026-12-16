@@ -4,7 +4,7 @@
 > that Blazecoin does not run. Blazecoin's fixed seeds are the operator-known nodes in `nodes_main.txt`
 > (the two OVH relays `51.210.47.141` / `54.39.23.245` on `:55414`, plus the two 2014 seeds kept for history —
 > they froze at H_A 4,194,000). After editing, regenerate `src/chainparamsseeds.h` with `generate-seeds.py`;
-> `makeseeds.py` is unused here. See `BLAZECOIN_V2.md` (seed-bake entry, 2026-08-10).
+> `makeseeds.py` is unused here.
 
 Utility to generate the seeds.txt list that is compiled into the client
 (see [src/chainparamsseeds.h](/src/chainparamsseeds.h) and other utilities in [contrib/seeds](/contrib/seeds)).
