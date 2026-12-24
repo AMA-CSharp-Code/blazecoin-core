@@ -511,9 +511,9 @@ static RPCHelpMan decodescript()
                 {RPCResult::Type::STR, "type", "The output type (e.g. " + GetAllOutputTypes() + ")"},
                 {RPCResult::Type::STR, "address", /*optional=*/true, "The Bitcoin address (only if a well-defined address exists)"},
                 {RPCResult::Type::STR, "p2sh", /*optional=*/true,
-                 "address of P2SH script wrapping this redeem script (not returned for types that should not be wrapped)"},
+                 "address of P2SH script wrapping this redeem script (not returned for types that should not be wrapped, nor, while SegWit is not active, for a witness program: that would be a p2sh-segwit address)"},
                 {RPCResult::Type::OBJ, "segwit", /*optional=*/true,
-                 "Result of a witness output script wrapping this redeem script (not returned for types that should not be wrapped)",
+                 "Result of a witness output script wrapping this redeem script (not returned for types that should not be wrapped, and not returned while SegWit is not active on this chain: coins sent to a SegWit address could never be spent)",
                  {
                      {RPCResult::Type::STR, "asm", "Disassembly of the output script"},
                      {RPCResult::Type::STR_HEX, "hex", "The raw output script bytes, hex-encoded"},
@@ -575,8 +575,25 @@ static RPCHelpMan decodescript()
         return true;
     }()};
 
+    // Blazecoin: an address given here is an address somebody will be paid on, and nothing paid to a SegWit address
+    // can be spent while SegWit is not active. createmultisig, deriveaddresses and getnewaddress refuse to give one;
+    // this RPC still gave two for any redeem script - the bech32 address and, worse, the p2sh-segwit address, which
+    // on the wire is any other P2SH address: a wallet that does not hold the redeem script pays it, the payment
+    // confirms, and the coins are gone (bug-bounty report 2026-12-23). So while SegWit is not active the script is
+    // still decoded, and no SegWit address is made from it: no "segwit" block, and no "p2sh" for a script that is
+    // itself a witness program (the P2SH address of one IS a p2sh-segwit address). What stays, for a script that is
+    // a witness program, is its own "address" and "desc": the decoding of what was given, as validateaddress
+    // gives it, and an address the mempool refuses a payment to.
+    const bool segwit_active{SegwitActiveForNextBlock(request.context)};
+    int witness_version;
+    std::vector<unsigned char> witness_program;
+    // Any witness program: a version-0 one of another length solves as non-standard, and is one all the same.
+    const bool is_witness_program{script.IsWitnessProgram(witness_version, witness_program)};
+
     if (can_wrap) {
-        r.pushKV("p2sh", EncodeDestination(ScriptHash(script)));
+        if (segwit_active || !is_witness_program) {
+            r.pushKV("p2sh", EncodeDestination(ScriptHash(script)));
+        }
         // P2SH and witness programs cannot be wrapped in P2WSH, if this script
         // is a witness program, don't return addresses for a segwit programs.
         const bool can_wrap_P2WSH{[&] {
@@ -608,7 +625,7 @@ static RPCHelpMan decodescript()
             } // no default case, so the compiler can warn about missing cases
             NONFATAL_UNREACHABLE();
         }()};
-        if (can_wrap_P2WSH) {
+        if (can_wrap_P2WSH && segwit_active) {
             UniValue sr(UniValue::VOBJ);
             CScript segwitScr;
             FlatSigningProvider provider;
@@ -718,6 +735,43 @@ static RPCHelpMan combinerawtransaction()
     };
 }
 
+/** Blazecoin: the caller's own scripts, and with them the witness programs made from its keys and scripts - P2WPKH
+ *  of each key, P2WSH of each script - so that a P2SH output wrapping one of them is recognised for what it is.
+ *  A wrapped witness address shows nothing on the wire; whoever holds the key or the script is the only one who can
+ *  tell, and the signer holds them. Scripts only: the answer is read from them, and no private key is copied. */
+static FlatSigningProvider OwnScriptsAndWitnessPrograms(const FlatSigningProvider& own)
+{
+    FlatSigningProvider out;
+    out.scripts = own.scripts;
+    for (const auto& [key_id, pubkey] : own.pubkeys) {
+        const CScript program{GetScriptForDestination(WitnessV0KeyHash(pubkey))};
+        out.scripts.emplace(CScriptID(program), program);
+    }
+    for (const auto& [script_id, script] : own.scripts) {
+        const CScript program{GetScriptForDestination(WitnessV0ScriptHash(script))};
+        out.scripts.emplace(CScriptID(program), program);
+    }
+    return out;
+}
+
+/** Blazecoin: signrawtransactionwithwallet and walletprocesspsbt refuse to sign a payment to a SegWit output while
+ *  SegWit is not active (round 21, 2026-12-08). Their twins without a wallet, signrawtransactionwithkey and
+ *  descriptorprocesspsbt, signed the same payment in silence (bug-bounty report 2026-12-23). They refuse it too, as
+ *  far as they can tell: a witness program always (the mempool would refuse it anyway, this says why), and a P2SH
+ *  output when the caller's own keys, scripts or descriptors show that it wraps one - the case the mempool cannot
+ *  see, where the payment confirms and the coins are gone. A P2SH output of somebody else's stays an ordinary P2SH
+ *  output: nobody but its owner can know. */
+static void RefuseSegwitOutputsWhileInactive(const std::any& context, const FlatSigningProvider& own, const std::vector<CTxOut>& outputs)
+{
+    if (SegwitActiveForNextBlock(context)) return;
+    const FlatSigningProvider known{OwnScriptsAndWitnessPrograms(own)};
+    for (const CTxOut& out : outputs) {
+        if (IsSegWitOutput(known, out.scriptPubKey)) {
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "This transaction pays a SegWit (bech32, bech32m or p2sh-segwit) output, and SegWit is not active on this chain: coins sent to one could never be spent. It is not signed.");
+        }
+    }
+}
+
 static RPCHelpMan signrawtransactionwithkey()
 {
     return RPCHelpMan{"signrawtransactionwithkey",
@@ -815,6 +869,8 @@ static RPCHelpMan signrawtransactionwithkey()
 
     // Parse the prevtxs array
     ParsePrevouts(request.params[2], &keystore, coins);
+
+    RefuseSegwitOutputsWhileInactive(request.context, keystore, mtx.vout);
 
     UniValue result(UniValue::VOBJ);
     SignTransaction(mtx, &keystore, coins, request.params[3], result);
@@ -1970,6 +2026,25 @@ RPCHelpMan descriptorprocesspsbt()
     auto descs = request.params[1].get_array();
     for (size_t i = 0; i < descs.size(); ++i) {
         EvalDescriptorStringOrObject(descs[i], provider, /*expand_priv=*/true);
+    }
+
+    // Before anything is signed: what the transaction pays. (ProcessPSBT below decodes the PSBT again; reading it
+    // twice is the price of refusing before a signature exists.)
+    {
+        PartiallySignedTransaction to_check;
+        std::string decode_error;
+        if (DecodeBase64PSBT(to_check, request.params[0].get_str(), decode_error) && to_check.tx) {
+            // The PSBT's own word counts with the descriptors': a redeem script it carries for an output (put there
+            // by utxoupdatepsbt or by whoever built it) shows a wrapped witness program on a key that is not the
+            // signer's (review of 2026-12-23).
+            FlatSigningProvider known{provider};
+            for (unsigned int i = 0; i < to_check.outputs.size(); ++i) {
+                if (!PSBTOutputWrapsWitnessProgram(to_check, i)) continue;
+                const CScript& redeem_script{to_check.outputs[i].redeem_script};
+                known.scripts.emplace(CScriptID(redeem_script), redeem_script);
+            }
+            RefuseSegwitOutputsWhileInactive(request.context, known, to_check.tx->vout);
+        } // a PSBT that does not decode is reported by ProcessPSBT, in its own words
     }
 
     int sighash_type = ParseSighashString(request.params[2]);

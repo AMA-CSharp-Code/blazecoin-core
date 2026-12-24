@@ -1,5 +1,9 @@
 # Fork 3 — "Script activation": the prerequisites for Lightning (and anything else that needs modern script)
 
+> **Note, 2026-12-22.** The operator has decided that Lightning will not be built as the classical port this
+> proposal was written to enable (§7). The proposal is kept as a costed record and stands on its other merits. Where
+> this file calls the fork a prerequisite for Lightning, read that as the plan of 2026-09-26.
+
 **Status: a costed proposal, 2026-09-26. Nothing built. Written so the About page's Phase 4 "Lightning Network" line
 has an engineering record behind it, and so the governance system (`blazecoin-governance`) has its first substantive
 proposal.** The decision it asks for is at the end (§11). Companion records: `PHOENIX_413.md` (fork 1, difficulty),

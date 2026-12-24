@@ -4,6 +4,7 @@
 
 #include <psbt.h>
 
+#include <addresstype.h>
 #include <node/types.h>
 #include <policy/policy.h>
 #include <script/signingprovider.h>
@@ -570,6 +571,16 @@ std::string PSBTRoleName(PSBTRole role) {
         // no default case, so the compiler can warn about missing cases
     }
     assert(false);
+}
+
+bool PSBTOutputWrapsWitnessProgram(const PartiallySignedTransaction& psbt, unsigned int index)
+{
+    if (!psbt.tx || index >= psbt.tx->vout.size() || index >= psbt.outputs.size()) return false;
+    const CScript& redeem_script{psbt.outputs[index].redeem_script};
+    int version;
+    std::vector<unsigned char> program;
+    if (!redeem_script.IsWitnessProgram(version, program)) return false;
+    return psbt.tx->vout[index].scriptPubKey == GetScriptForDestination(ScriptHash(redeem_script));
 }
 
 bool DecodeBase64PSBT(PartiallySignedTransaction& psbt, const std::string& base64_tx, std::string& error)

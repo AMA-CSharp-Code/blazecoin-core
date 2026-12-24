@@ -281,12 +281,17 @@ RPCHelpMan addmultisigaddress()
         std::optional<OutputType> parsed = ParseOutputType(request.params[3].get_str());
         if (!parsed) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[3].get_str()));
-        } else if (parsed.value() == OutputType::BECH32M) {
-            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Bech32m multisig addresses cannot be created with legacy wallets");
-        } else if (parsed.value() == OutputType::PQ) {
-            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "pq (post-quantum) addresses are single-key P2PQH outputs and cannot wrap a multisig script");
         }
         output_type = parsed.value();
+    }
+    // Blazecoin: neither type can hold a multisig script, asked for by name or reached through the wallet's default
+    // address type (-addresstype=pq or bech32m). Only the named case was refused; the default went on to the
+    // assertion in AddAndGetDestinationForScript and the node stopped (review of 2026-12-23; the same family as
+    // dumpwallet under -addresstype=pq, and createwalletdescriptor "pq").
+    if (output_type == OutputType::BECH32M) {
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Bech32m multisig addresses cannot be created with legacy wallets");
+    } else if (output_type == OutputType::PQ) {
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "pq (post-quantum) addresses are single-key P2PQH outputs and cannot wrap a multisig script");
     }
     // Blazecoin: a witness multisig (bech32, or p2sh-segwit - which looks like any other P2SH address) can never be
     // spent from while SegWit is not active, so coins sent to it would be lost. createmultisig refuses to make one

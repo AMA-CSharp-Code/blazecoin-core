@@ -633,7 +633,8 @@ the rehearsal, and sole-miner status lets it sit close to the tip when that day 
   642 cases run / 0 failures (+10); `run_blazecoin_tests.py` 11/11 incl. `wallet_blazecoin_pq.py`
   (getnewaddress pq → `TQ…`, pre-activation refusals, sendtoaddress / raw / PSBT spends after `H_Q`,
   signmessage + tamper, encrypted-wallet spend, dumpprivkey refused). Not done: an in-place PQ SPKM
-  upgrade for existing wallets (they get a clear error), `getbalance` pre-activation PQ split, `sendall`
+  upgrade for existing wallets (they get a clear error; done 2026-12-23: `createwalletdescriptor "pq"`,
+  BLAZECOIN_V2.md, bug-bounty round 23), `getbalance` pre-activation PQ split, `sendall`
   gate (mempool rejects anyway). 🪤 The full gate needs a short `--tmpdirprefix` (MAX_PATH).
 - **Lite wallet** — MAUI branch `pq-lite-core` (`6de8f91`, `5a47e75`, `2a71575`, `332f1e3`; `pq-banner`
   `4d70e81` merged in as `8e35879`): `Lite.Core/Pq/` (TaggedHash, `BQ`/`TQ` codec, template, two-push

@@ -1679,6 +1679,15 @@ RPCHelpMan walletprocesspsbt()
         if (const auto refusal{OutputsRefusal(wallet, psbtx.tx->vout)}) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, refusal->original);
         }
+        // ...and where the wallet does not hold the redeem script, the PSBT may: an output it names as a wrapped
+        // witness program is one, on anybody's key (review of 2026-12-23).
+        if (!wallet.IsSegwitActiveForNextBlock()) {
+            for (unsigned int i = 0; i < psbtx.outputs.size(); ++i) {
+                if (PSBTOutputWrapsWitnessProgram(psbtx, i)) {
+                    throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, CWallet::SegwitUnavailableMessage());
+                }
+            }
+        }
     }
 
     const auto err{wallet.FillPSBT(psbtx, complete, nHashType, sign, bip32derivs, nullptr, finalize)};

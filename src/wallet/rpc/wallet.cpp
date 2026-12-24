@@ -923,6 +923,20 @@ RPCHelpMan gethdkeys()
     };
 }
 
+/** Blazecoin: the descriptor createwalletdescriptor would make for this key, type and side - made only to learn its
+ *  ID, so the RPC can tell "the wallet already has it" from "to be created". The post-quantum descriptor is seeded
+ *  from the HD master key, not built on its xpub, and GenerateWalletDescriptor asserts on it: the RPC took "pq" as
+ *  a type and the node stopped on that assertion (bug-bounty report 2026-12-23). Each kind is asked of the function
+ *  that makes it - the same two that SetupDescriptorGeneration uses, so the ID found here is the ID created there. */
+static uint256 WalletDescriptorIdFor(const CExtKey& master_key, OutputType output_type, bool internal)
+{
+    if (output_type == OutputType::PQ) {
+        CKey seed_key; // derived again, and kept, by SetupDescriptorGeneration when the descriptor is really made
+        return DescriptorID(*GeneratePQWalletDescriptor(master_key.key, internal, seed_key).descriptor);
+    }
+    return DescriptorID(*GenerateWalletDescriptor(master_key.Neuter(), output_type, internal).descriptor);
+}
+
 static RPCHelpMan createwalletdescriptor()
 {
     return RPCHelpMan{"createwalletdescriptor",
@@ -930,7 +944,7 @@ static RPCHelpMan createwalletdescriptor()
         "The address type must be one that the wallet does not already have a descriptor for."
         + HELP_REQUIRING_PASSPHRASE,
         {
-            {"type", RPCArg::Type::STR, RPCArg::Optional::NO, "The address type the descriptor will produce. Options are \"legacy\", \"p2sh-segwit\", \"bech32\", and \"bech32m\"."},
+            {"type", RPCArg::Type::STR, RPCArg::Optional::NO, "The address type the descriptor will produce. Options are \"legacy\", \"p2sh-segwit\", \"bech32\", \"bech32m\", and \"pq\" (post-quantum BQ... addresses: this is how a wallet created before they existed gets them)."},
             {"options", RPCArg::Type::OBJ_NAMED_PARAMS, RPCArg::Optional::OMITTED, "", {
                 {"internal", RPCArg::Type::BOOL, RPCArg::DefaultHint{"Both external and internal will be generated unless this parameter is specified"}, "Whether to only make one descriptor that is internal (if parameter is true) or external (if parameter is false)"},
                 {"hdkey", RPCArg::Type::STR, RPCArg::DefaultHint{"The HD key used by all other active descriptors"}, "The HD key that the wallet knows the private key of, listed using 'gethdkeys', to use for this descriptor's key"},
@@ -999,14 +1013,19 @@ static RPCHelpMan createwalletdescriptor()
             CExtKey active_hdkey(xpub, *key);
 
             std::vector<std::reference_wrapper<DescriptorScriptPubKeyMan>> spkms;
+            // One database transaction for everything this call writes - the seed or key, the descriptors, their
+            // caches and the "active" records, for both sides - as wallet creation has. Without it each was a
+            // commit of its own, and a failure between two left a descriptor the wallet holds and does not use:
+            // "Descriptor already exists" here, and no address from getnewaddress (review of 2026-12-23).
             WalletBatch batch{pwallet->GetDatabase()};
+            if (!batch.TxnBegin()) throw JSONRPCError(RPC_WALLET_ERROR, "Error: cannot create db transaction for the descriptor setup");
             for (bool internal : internals) {
-                WalletDescriptor w_desc = GenerateWalletDescriptor(xpub, *output_type, internal);
-                uint256 w_id = DescriptorID(*w_desc.descriptor);
+                const uint256 w_id{WalletDescriptorIdFor(active_hdkey, *output_type, internal)};
                 if (!pwallet->GetScriptPubKeyMan(w_id)) {
                     spkms.emplace_back(pwallet->SetupDescriptorScriptPubKeyMan(batch, active_hdkey, *output_type, internal));
                 }
             }
+            if (!batch.TxnCommit()) throw JSONRPCError(RPC_WALLET_ERROR, "Error: cannot commit db transaction for the descriptor setup");
             if (spkms.empty()) {
                 throw JSONRPCError(RPC_WALLET_ERROR, "Descriptor already exists");
             }

@@ -5,6 +5,7 @@
 #include <rpc/server_util.h>
 
 #include <common/args.h>
+#include <deploymentstatus.h>
 #include <net_processing.h>
 #include <node/context.h>
 #include <policy/fees.h>
@@ -78,6 +79,12 @@ ChainstateManager& EnsureChainman(const NodeContext& node)
 ChainstateManager& EnsureAnyChainman(const std::any& context)
 {
     return EnsureChainman(EnsureAnyNodeContext(context));
+}
+
+bool SegwitActiveForNextBlock(const std::any& context)
+{
+    ChainstateManager& chainman = EnsureAnyChainman(context);
+    return WITH_LOCK(::cs_main, return DeploymentActiveAfter(chainman.ActiveChain().Tip(), chainman, Consensus::DEPLOYMENT_SEGWIT));
 }
 
 CBlockPolicyEstimator& EnsureFeeEstimator(const NodeContext& node)

@@ -17,9 +17,6 @@
 #include <script/signingprovider.h>
 #include <tinyformat.h>
 #include <univalue.h>
-#include <deploymentstatus.h>
-#include <sync.h>
-#include <validation.h>
 #include <util/check.h>
 #include <util/strencodings.h>
 
@@ -29,14 +26,6 @@
 #include <string>
 #include <tuple>
 #include <vector>
-
-/** Blazecoin: whether SegWit is active for the next block - the one question behind every "may this RPC hand out a
- *  witness address" answer in this file (createmultisig, deriveaddresses). */
-static bool SegwitActiveForNextBlock(const JSONRPCRequest& request)
-{
-    ChainstateManager& chainman = EnsureAnyChainman(request.context);
-    return WITH_LOCK(::cs_main, return DeploymentActiveAfter(chainman.ActiveChain().Tip(), chainman, Consensus::DEPLOYMENT_SEGWIT));
-}
 
 static RPCHelpMan validateaddress()
 {
@@ -157,7 +146,7 @@ static RPCHelpMan createmultisig()
                 // Blazecoin: a witness multisig (bech32, or p2sh-segwit - which looks like any other P2SH address)
                 // can never be spent from while SegWit is not active; coins sent to it would be lost
                 // (bug-bounty report 2026-11-09).
-                if (IsWitnessOutputType(parsed.value()) && !SegwitActiveForNextBlock(request)) {
+                if (IsWitnessOutputType(parsed.value()) && !SegwitActiveForNextBlock(request.context)) {
                     throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("createmultisig cannot create %s addresses on this chain: SegWit is not active, so coins sent to one could never be spent. Use \"legacy\".", request.params[2].get_str()));
                 }
                 output_type = parsed.value();
@@ -296,7 +285,7 @@ static RPCHelpMan deriveaddresses()
             // never be spent from while SegWit is not active. Every other way of getting one refuses (getnewaddress,
             // createmultisig) or warns (importdescriptors); this one answered in silence, and its result is a bare
             // list with no room for a warning - so it refuses too (bug-bounty round 21, 2026-12-08).
-            const bool segwit_active{SegwitActiveForNextBlock(request)};
+            const bool segwit_active{SegwitActiveForNextBlock(request.context)};
 
             for (int64_t i = range_begin; i <= range_end; ++i) {
                 FlatSigningProvider provider;

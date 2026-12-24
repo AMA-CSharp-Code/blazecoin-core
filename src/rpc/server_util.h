@@ -31,6 +31,10 @@ ArgsManager& EnsureArgsman(const node::NodeContext& node);
 ArgsManager& EnsureAnyArgsman(const std::any& context);
 ChainstateManager& EnsureChainman(const node::NodeContext& node);
 ChainstateManager& EnsureAnyChainman(const std::any& context);
+/** Blazecoin: whether SegWit is active for the next block - the one question behind every "may this RPC hand out
+ *  a witness address, or sign a payment to one" answer outside the wallet (createmultisig, deriveaddresses,
+ *  decodescript, signrawtransactionwithkey, descriptorprocesspsbt). Never active on mainnet. */
+bool SegwitActiveForNextBlock(const std::any& context);
 CBlockPolicyEstimator& EnsureFeeEstimator(const node::NodeContext& node);
 CBlockPolicyEstimator& EnsureAnyFeeEstimator(const std::any& context);
 CConnman& EnsureConnman(const node::NodeContext& node);

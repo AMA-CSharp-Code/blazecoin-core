@@ -2,8 +2,11 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <addresstype.h>
 #include <key_io.h>
 #include <node/types.h>
+#include <psbt.h>
+#include <script/script.h>
 #include <util/bip32.h>
 #include <util/strencodings.h>
 #include <wallet/wallet.h>
@@ -149,6 +152,43 @@ BOOST_AUTO_TEST_CASE(parse_hd_keypath)
 
     BOOST_CHECK(ParseHDKeypath("m/4294967295", keypath)); // 4294967295 == 0xFFFFFFFF (uint32_t max)
     BOOST_CHECK(!ParseHDKeypath("m/4294967296", keypath)); // 4294967296 == 0xFFFFFFFF (uint32_t max) + 1
+}
+
+// Blazecoin: what a PSBT says of its own outputs (review of 2026-12-23). A P2SH output wrapping a witness program
+// is, on the wire, any P2SH output; the signers refuse to sign a payment to one while SegWit is not active, and a
+// PSBT that carries the redeem script for an output has said what that output is. The rule has to be exact: the
+// redeem script must be a witness program AND the one the output pays.
+BOOST_AUTO_TEST_CASE(psbt_output_wraps_witness_program)
+{
+    const CScript program{CScript() << OP_0 << std::vector<unsigned char>(20, 0x11)};
+    const CScript other_program{CScript() << OP_0 << std::vector<unsigned char>(20, 0x22)};
+    const CScript plain_redeem{CScript() << OP_1};
+
+    CMutableTransaction mtx;
+    mtx.vout.emplace_back(1, GetScriptForDestination(ScriptHash(program)));      // 0: pays the hash of `program`
+    mtx.vout.emplace_back(1, GetScriptForDestination(ScriptHash(plain_redeem))); // 1: a plain P2SH output
+    mtx.vout.emplace_back(1, program);                                           // 2: a native witness output
+    PartiallySignedTransaction psbt(mtx);
+
+    // Nothing said about the outputs: nothing known.
+    for (unsigned int i = 0; i < 4; ++i) BOOST_CHECK(!PSBTOutputWrapsWitnessProgram(psbt, i));
+
+    psbt.outputs[0].redeem_script = program;
+    BOOST_CHECK(PSBTOutputWrapsWitnessProgram(psbt, 0));
+
+    // A witness program, but not the one this output pays: the PSBT's word is not about this output.
+    psbt.outputs[0].redeem_script = other_program;
+    BOOST_CHECK(!PSBTOutputWrapsWitnessProgram(psbt, 0));
+
+    // The redeem script the output does pay, and it is no witness program: an ordinary P2SH output.
+    psbt.outputs[1].redeem_script = plain_redeem;
+    BOOST_CHECK(!PSBTOutputWrapsWitnessProgram(psbt, 1));
+
+    // A native witness output is not a WRAPPED one; its own script says what it is, to every other check.
+    psbt.outputs[2].redeem_script = program;
+    BOOST_CHECK(!PSBTOutputWrapsWitnessProgram(psbt, 2));
+
+    BOOST_CHECK(!PSBTOutputWrapsWitnessProgram(psbt, 3)); // past the end
 }
 
 BOOST_AUTO_TEST_SUITE_END()

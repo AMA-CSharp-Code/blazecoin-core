@@ -1283,6 +1283,12 @@ bool FinalizeAndExtractPSBT(PartiallySignedTransaction& psbtx, CMutableTransacti
 
 //! Decode a base64ed PSBT into a PartiallySignedTransaction
 [[nodiscard]] bool DecodeBase64PSBT(PartiallySignedTransaction& decoded_psbt, const std::string& base64_psbt, std::string& error);
+
+/** Blazecoin: whether the PSBT says of its own output that it is a P2SH output wrapping a witness program (a
+ *  p2sh-segwit address): the output's map carries the redeem script, the redeem script is a witness program, and
+ *  the output pays the hash of it. On the wire such an output is any P2SH output; a PSBT that names the redeem
+ *  script has said what it is, whoever's key is behind it. */
+bool PSBTOutputWrapsWitnessProgram(const PartiallySignedTransaction& psbt, unsigned int index);
 //! Decode a raw (binary blob) PSBT into a PartiallySignedTransaction
 [[nodiscard]] bool DecodeRawPSBT(PartiallySignedTransaction& decoded_psbt, Span<const std::byte> raw_psbt, std::string& error);
 

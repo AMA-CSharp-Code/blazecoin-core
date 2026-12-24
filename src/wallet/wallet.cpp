@@ -2299,7 +2299,7 @@ std::optional<std::string> CWallet::TimelockWarning(bool absolute, bool relative
     if (IsActiveForNextBlock(height)) return std::nullopt;
     const std::string since{height == Consensus::BLAZECOIN_BIP_NEVER_ACTIVE ? "This chain does not enforce timelocks in blocks, so" :
                                                                               strprintf("This chain enforces timelocks in blocks only from block %d; until then", height)};
-    return "This descriptor uses a timelock (after/older). " + since + " a miner can confirm a spend before the lock, and this descriptor gives no protection.";
+    return "This descriptor uses a timelock (after/older, or OP_CHECKLOCKTIMEVERIFY/OP_CHECKSEQUENCEVERIFY in a script). " + since + " a miner can confirm a spend before the lock, and this descriptor gives no protection.";
 }
 
 const char* CWallet::SegwitUnavailableMessage()
@@ -2638,8 +2638,9 @@ util::Result<CTxDestination> CWallet::GetNewDestination(const OutputType type, c
     if (!spk_man) {
         if (type == OutputType::PQ) {
             // Blazecoin: a wallet created before P2PQH support has no post-quantum key manager (it is
-            // set up at wallet creation from the HD master key); there is no in-place upgrade path yet.
-            return util::Error{_("Error: This wallet has no post-quantum (pq) key manager - it was created before P2PQH support. Create a new descriptor wallet to receive at BQ addresses.")};
+            // set up at wallet creation from the HD master key). createwalletdescriptor "pq" adds one, to a wallet
+            // that has an HD key to seed it from; a watch-only, blank or legacy wallet has none.
+            return util::Error{_("Error: This wallet has no post-quantum (pq) key manager. A descriptor wallet with an HD key (one created before P2PQH support) gets one from createwalletdescriptor \"pq\" (the wallet must be unlocked); for any other wallet, create a new descriptor wallet to receive at BQ addresses.")};
         }
         return util::Error{strprintf(_("Error: No %s addresses available."), FormatOutputType(type))};
     }

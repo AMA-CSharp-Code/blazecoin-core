@@ -14,6 +14,7 @@
 #include <rpc/util.h>
 #include <script/descriptor.h>
 #include <script/script.h>
+#include <script/sign.h>
 #include <script/solver.h>
 #include <sync.h>
 #include <uint256.h>
@@ -24,6 +25,7 @@
 #include <wallet/rpc/util.h>
 #include <wallet/wallet.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
 #include <tuple>
@@ -1456,6 +1458,61 @@ RPCHelpMan importmulti()
     };
 }
 
+/** Whether the script uses the opcode - as an opcode; the same byte inside pushed data does not count. */
+static bool ScriptHasOpcode(const CScript& script, opcodetype wanted)
+{
+    opcodetype opcode;
+    for (CScript::const_iterator it{script.begin()}; it != script.end();) {
+        if (!script.GetOp(it, opcode)) return false; // not a script that can run
+        if (opcode == wanted) return true;
+    }
+    return false;
+}
+
+/** Blazecoin: what an import has to tell its user, read from the scripts the descriptor expands to and the scripts
+ *  it carries behind them (redeem and witness scripts, for SegWit) - not from the descriptor's outward form.
+ *
+ *  SegWit. A witness descriptor (wpkh, wsh, tr, or either wrapped in sh) can be imported - to see what is on its
+ *  addresses - but nothing on them can be spent while SegWit is not active, and the wallet will neither hand those
+ *  addresses out nor pay them. Say so (bug-bounty report 2026-11-09: the import was silent). That was decided from
+ *  the descriptor's output type, and combo() has none: it imported the two witness forms of its key next to the
+ *  legacy ones without a word, though it is the form the wallet's own help points descriptor-wallet users to
+ *  (bug-bounty report 2026-12-23).
+ *
+ *  Timelocks. Before the timelock fork (ATOMIC_SWAPS.md) a timelock in a script is a no-op in a block - the mempool
+ *  refuses an early spend, a miner can confirm it. A descriptor that leans on one says so when it is imported
+ *  (bug-bounty report 2026-11-06), until the fork is active (review of 2.2.0, 2026-12-14). That was decided by
+ *  looking for "after(" and "older(" in the descriptor's text, which a raw() script holding the opcodes does not
+ *  contain (bug-bounty report 2026-12-23). The text is still looked at: a tr() leaf script is not among the
+ *  expanded scripts. What no reading can cover is a lock behind a bare script HASH - addr() or raw() of a P2SH
+ *  script - where the import shows the hash and nothing of the script. */
+static std::vector<std::string> ImportedScriptsWarnings(const CWallet& wallet, const Descriptor& desc, const std::string& descriptor_text,
+                                                        const std::vector<CScript>& scripts, const FlatSigningProvider& carried)
+    EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet)
+{
+    std::vector<std::string> warnings;
+
+    const auto type{desc.GetOutputType()};
+    if (type && wallet.IsWitnessTypeUnusable(*type)) {
+        warnings.push_back("This is a SegWit descriptor, and SegWit is not active on this chain: coins paid to its addresses cannot be spent. The wallet will not give out or pay these addresses.");
+    } else if (!wallet.IsSegwitActiveForNextBlock() &&
+               std::any_of(scripts.begin(), scripts.end(), [&](const CScript& script) { return IsSegWitOutput(carried, script); })) {
+        warnings.push_back("This descriptor includes SegWit addresses (bech32 and p2sh-segwit) next to its legacy ones, and SegWit is not active on this chain: coins paid to the SegWit addresses cannot be spent. The wallet will not give out or pay these addresses.");
+    }
+
+    // (The scripts behind a script hash - sh(), wsh() - are reached only through descriptor forms whose text names
+    // the lock, so the text covers those; the output scripts themselves are what raw() adds.)
+    const auto uses{[&](opcodetype opcode) {
+        return std::any_of(scripts.begin(), scripts.end(), [&](const CScript& script) { return ScriptHasOpcode(script, opcode); });
+    }};
+    const bool absolute{descriptor_text.find("after(") != std::string::npos || uses(OP_CHECKLOCKTIMEVERIFY)};
+    const bool relative{descriptor_text.find("older(") != std::string::npos || uses(OP_CHECKSEQUENCEVERIFY)};
+    if (absolute || relative) {
+        if (auto warning{wallet.TimelockWarning(absolute, relative)}) warnings.push_back(std::move(*warning));
+    }
+    return warnings;
+}
+
 static UniValue ProcessDescriptorImport(CWallet& wallet, const UniValue& data, const int64_t timestamp) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet)
 {
     UniValue warnings(UniValue::VARR);
@@ -1477,22 +1534,6 @@ static UniValue ProcessDescriptorImport(CWallet& wallet, const UniValue& data, c
         auto parsed_desc = Parse(descriptor, keys, error, /* require_checksum = */ true);
         if (!parsed_desc) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, error);
-        }
-
-        // Blazecoin: a witness descriptor (wpkh, wsh, tr, or either wrapped in sh) can be imported - to see what is
-        // on its addresses - but nothing on them can be spent while SegWit is not active, and the wallet will neither
-        // hand those addresses out nor pay them. Say so (bug-bounty report 2026-11-09: the import was silent).
-        if (const auto type{parsed_desc->GetOutputType()}; type && wallet.IsWitnessTypeUnusable(*type)) {
-            warnings.push_back("This is a SegWit descriptor, and SegWit is not active on this chain: coins paid to its addresses cannot be spent. The wallet will not give out or pay these addresses.");
-        }
-
-        // Blazecoin: before the timelock fork (ATOMIC_SWAPS.md) a timelock in a script is a no-op in a block - the
-        // mempool refuses an early spend, a miner can confirm it. A descriptor that leans on one says so when it is
-        // imported (bug-bounty report 2026-11-06), until the fork is active (review of 2.2.0, 2026-12-14).
-        const bool absolute{descriptor.find("after(") != std::string::npos};
-        const bool relative{descriptor.find("older(") != std::string::npos};
-        if (absolute || relative) {
-            if (const auto warning{wallet.TimelockWarning(absolute, relative)}) warnings.push_back(*warning);
         }
 
         // Range check
@@ -1552,6 +1593,12 @@ static UniValue ProcessDescriptorImport(CWallet& wallet, const UniValue& data, c
             throw JSONRPCError(RPC_WALLET_ERROR, "Cannot expand descriptor. Probably because of hardened derivations without private keys provided");
         }
         parsed_desc->ExpandPrivate(0, keys, expand_keys);
+
+        // Blazecoin: what the import should say about SegWit and about timelocks, decided from the scripts the
+        // descriptor expands to (see ImportedScriptsWarnings).
+        for (std::string& warning : ImportedScriptsWarnings(wallet, *parsed_desc, descriptor, scripts, expand_keys)) {
+            warnings.push_back(std::move(warning));
+        }
 
         // Check if all private keys are provided
         bool have_all_privkeys = !expand_keys.keys.empty();
